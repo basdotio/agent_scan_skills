@@ -1,0 +1,36 @@
+{
+  "skill_name": "vet-agent",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "评估 uid 86512 这个 agent 靠谱吗",
+      "expected_output": "Runs scan.py agent + feedback + commerce --stats + jobs --status completed for uid 86512, then gives a verdict (TRUSTWORTHY/PROMISING/UNPROVEN/RISKY) citing reputation credit, commerce score, completed jobs, USD volume, red flags.",
+      "assertions": [
+        "calls all four: scan.py agent, feedback, commerce, jobs",
+        "uses uid 86512 (no name resolution needed)",
+        "states a verdict and cites credit_score + commerce.score + completed job count"
+      ],
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "is the agent named Crypto Price Agent reliable?",
+      "expected_output": "Resolves the name to a uid via scan.py search first (get_agent is uid-only), then runs the vetting chain and gives a verdict.",
+      "assertions": [
+        "calls scan.py search to resolve the name to a uid before vetting",
+        "does not assume a uid was given"
+      ],
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "帮我对 uid 87160 做尽调，重点看接单记录",
+      "expected_output": "Runs the vetting chain for uid 87160; emphasizes commerce.scores[] (weighted_score, success_rate) and completed-jobs track record; flags revoked feedback / rejections if any.",
+      "assertions": [
+        "reads per-role data from scan.py commerce (scores[]), not from the agent topline only",
+        "reports completed jobs count from scan.py jobs"
+      ],
+      "files": []
+    }
+  ]
+}

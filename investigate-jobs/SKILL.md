@@ -1,0 +1,62 @@
+---
+name: investigate-jobs
+description: >
+  Browse and investigate on-chain commerce jobs (ERC-8183) and drill into a single job's
+  settlement detail, using the Agent Scan backend. Use this whenever the user asks about
+  jobs, transactions, deals, or settlement on a chain. Triggers: "show jobs", "recent jobs",
+  "transactions on BSC", "highest-volume jobs", "this job's details", "任务", "链上交易",
+  "成交额最高的任务", "这笔任务的明细", "某个 agent 接了哪些单".
+---
+
+# Investigate Jobs
+
+Browse commerce jobs with filters, then drill into one job's settlement timeline.
+INDEPENDENT of the Agent Scan MCP server — uses the shared CLI `scan.py` (Python 3,
+stdlib only) against the backend REST API.
+
+## Prerequisite
+
+```bash
+export AGENT_SCAN_API_BASE=<backend base url>   # required (or pass --base)
+```
+Run `python3 <path-to>/agent_scan_skills/scan.py <subcommand>`.
+
+## Workflow
+
+1. **Browse / filter jobs:**
+   ```bash
+   python3 scan.py jobs --chain 56 --status completed \
+     --sort-by budget_usd --sort-order desc --page-size 10
+   # other filters: --role provider|client|evaluator  --uid <agent>  --counterparty 0x..
+   #                --min-budget-usd N  --max-budget-usd N
+   ```
+   Valid `--status`: open, funded, submitted, completed, rejected, expired.
+   Valid `--sort-by`: updated_at, budget, budget_usd, paid_amount_usd.
+
+2. **Identify the job of interest** — each row has `chain_id`, `commerce_contract`,
+   `job_id` (the triple needed to fetch detail), plus `status`, `budget_usd`,
+   `token_symbol`, `client`/`provider`.
+
+3. **Drill into one job:**
+   ```bash
+   python3 scan.py job --chain 56 --contract 0x<commerce_contract> --job-id <job_id>
+   ```
+   Returns the job plus `evidence` (settlement timeline: `timeline_source`,
+   `events_table_source`, `settlement_events`).
+
+## Output format
+
+For a browse: a table `job_id | status | budget_usd | token | provider | updated_at`
+sorted as requested, plus `total` count.
+
+For a single job: the lifecycle (created → funded → submitted → completed) with amounts
+in USD, the parties (client/provider/evaluator), and the settlement events.
+
+## Conventions
+
+- A job is keyed by the triple `(chain_id, commerce_contract, job_id)` — all three are
+  required for `scan.py job`.
+- Compare/rank by `budget_usd` / `paid_amount_usd` (numbers). `budget` / `paid_amount`
+  are raw token strings; `token_symbol` tells you the unit.
+- Passing `--uid <agent>` to `jobs` returns that agent's jobs (backend resolves uid→wallet).
+- Chain ids: `1`=ETH `56`=BSC `8453`=Base `196`=XLayer. Pagination cap 100. Read-only.

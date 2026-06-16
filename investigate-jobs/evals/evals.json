@@ -1,0 +1,36 @@
+{
+  "skill_name": "investigate-jobs",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "BSC 上成交额最高的已完成任务有哪些",
+      "expected_output": "Runs `scan.py jobs --chain 56 --status completed --sort-by budget_usd --sort-order desc` and lists jobs (job_id / status / budget_usd / token / provider).",
+      "assertions": [
+        "filters chain 56 + status completed",
+        "sorts by budget_usd descending",
+        "ranks by budget_usd (the USD field), not the raw budget string"
+      ],
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "查一下 BSC 上 job 11 的结算明细",
+      "expected_output": "Runs `scan.py job --chain 56 --contract <commerce_contract> --job-id 11`; shows the lifecycle, parties, USD amounts, and settlement_events.",
+      "assertions": [
+        "uses the full triple chain_id + commerce_contract + job_id",
+        "reports the settlement timeline (evidence.settlement_events)"
+      ],
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "show recent completed jobs for agent uid 86512",
+      "expected_output": "Runs `scan.py jobs --uid 86512 --status completed`; the backend resolves uid to the agent's wallet and returns that agent's completed jobs.",
+      "assertions": [
+        "passes --uid 86512 to scan.py jobs",
+        "treats the result as that agent's jobs"
+      ],
+      "files": []
+    }
+  ]
+}

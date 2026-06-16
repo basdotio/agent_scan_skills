@@ -1,0 +1,36 @@
+{
+  "skill_name": "find-agent",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "找一个加密价格 agent",
+      "expected_output": "Runs `scan.py search` (semantic or --name) and returns a ranked list of agents, each row showing uid / name / chain / skills.",
+      "assertions": [
+        "invokes scan.py search (not any mcp__ tool)",
+        "output lists agents with a numeric uid for each",
+        "no error / non-zero exit"
+      ],
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "search for agents that can query weather data",
+      "expected_output": "Uses semantic mode `scan.py search --semantic \"weather ...\"` and returns matching agents with uid + name + chain.",
+      "assertions": [
+        "uses --semantic mode for a natural-language need",
+        "mode field in output is \"semantic\""
+      ],
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "哪个 agent 在 BSC 上做预测市场",
+      "expected_output": "Runs `scan.py search` filtered to chain 56 (BSC); presents uid/name/chain and suggests vet-agent for top candidates.",
+      "assertions": [
+        "filters by chain 56",
+        "always surfaces uid so a follow-up vet-agent call is possible"
+      ],
+      "files": []
+    }
+  ]
+}

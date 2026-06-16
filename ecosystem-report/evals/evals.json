@@ -1,0 +1,36 @@
+{
+  "skill_name": "ecosystem-report",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "现在 Agent Scan 生态有多大",
+      "expected_output": "Runs `scan.py leaderboard --board commerce --ecosystem` and reports the ecosystem block: agent_amount (+7d), network_amount, jobs created/completed, client_amount, payment_volume_usd.",
+      "assertions": [
+        "passes --ecosystem",
+        "reads snake_case ecosystem keys (agent_amount, network_amount, payment_volume_usd, ...)",
+        "reports total agent count and cumulative USD volume"
+      ],
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "show me the top commerce agents",
+      "expected_output": "Runs `scan.py leaderboard --board commerce` and presents a ranked top-N table (rank / agent name+uid / chain / score / lifetime_jobs).",
+      "assertions": [
+        "board is commerce",
+        "each row reads agent.uid and agent.name from the entry's agent summary"
+      ],
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "信誉排行榜前几名是谁",
+      "expected_output": "Runs `scan.py leaderboard --board reputation` and lists the top agents by feedback credit score.",
+      "assertions": [
+        "board is reputation",
+        "score is interpreted as the feedback credit score"
+      ],
+      "files": []
+    }
+  ]
+}
