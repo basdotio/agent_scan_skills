@@ -48,13 +48,15 @@ prints `data` as JSON. On error it prints to stderr and exits non-zero. Run
 `python3 scan.py --help` or `python3 scan.py <cmd> --help` for all flags.
 
 The `credit-*` subcommands differ in three ways:
-- A business rejection (`code != 0` with `data.reason`) prints
-  `{"ok": false, "reason": "<CODE>", "data": {...}}` to stdout and exits **3**, because
-  the reason code (and, for `INVITE_PENDING`, the pending transaction) is needed.
+- A business rejection (`code` 1 with `data.reason`) prints
+  `{"ok": false, "reason": "<CODE>", "next_step": "<step>", "data": {...}}` to stdout and
+  exits **3**, because the reason code and what comes with it (`retry_at`,
+  `bond_transactions`, or the pending `transaction` for `INVITE_PENDING`) are needed.
+  `credit-eligibility` with `status: need_bond` is not a rejection (exit 0).
 - `--amount` is in U and is sent as an 18-decimal minimal-unit string. `credit-check`
   drops `score_onchain` (BAS Credit does not show a score as a number).
-- `credit-eligibility` and `credit-line` wait at least 90 s, since the backend may re-run
-  a Doctor check (`--timeout` overrides).
+- `credit-eligibility` and `credit-line` wait at least 60 s: the backend may re-check the
+  agent with the Doctor on the spot, which it caps at about 45 s (`--timeout` overrides).
 
 ### Subcommand → backend endpoint
 
@@ -68,16 +70,19 @@ The `credit-*` subcommands differ in three ways:
 | `jobs` | `GET /agent/commerce/jobs` |
 | `job` | `GET /agent/commerce/jobs/detail` |
 | `leaderboard` | `GET /agent/leaderboard/scores` (+ `GET /agent/leaderboard`) |
-| `credit-check` | `GET /agent/credit/check` |
-| `credit-loans` | `GET /agent/credit/loans` |
-| `credit-eligibility` | `GET /agent/credit/eligibility` |
-| `credit-line` | `POST /agent/credit/line` |
-| `credit-borrow` | `GET /agent/credit/tx/borrow` |
-| `credit-repay` | `GET /agent/credit/tx/repay` |
+| `credit-check` | `GET /agent/credit/check?agent_id=` \| `address=` \| `name=` |
+| `credit-loans` | `GET /agent/credit/loans?agent_id=&status=&page=&page_size=` |
+| `credit-eligibility` | `GET /agent/credit/eligibility?agent_id=` |
+| `credit-line` | `POST /agent/credit/line` `{agent_id, consent, consent_sig}` |
+| `credit-borrow` | `GET /agent/credit/tx/borrow?agent_id=&amount=&term_days=&to=` |
+| `credit-repay` | `GET /agent/credit/tx/repay?loan_id=` |
 
-Paths are backend routes. The public gateway serves them under `/agent/api/...`, so
-the BAS Credit spec writes them as `/agent/api/credit/...`. The credit endpoints are not
-live yet; they follow the spec.
+Paths are backend routes (`server/api/router.go` registers `agent/...`), called with the
+same base as every other command. The public gateway serves them under `/agent/api/...`,
+so the backend's API document writes the credit routes as `/agent/api/credit/...`. The
+backend also has `GET /agent/credit/pool` (site-wide totals); no subcommand uses it. A
+backend without the credit routes answers HTTP 404; one that has them but is not
+configured rejects every credit call with `CREDIT_UNAVAILABLE`.
 
 ## Install
 
