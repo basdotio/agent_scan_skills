@@ -291,7 +291,9 @@ with a reason code instead of a transaction that would revert.
    (principal plus the full fee), `due_at`, `defaultable_at`, `qualifies_after`,
    `past_due`, `in_grace`, `markable`, `sender: "anyone"`, and `transactions`:
    `[0]` `U.approve(pool, due)` (gas 100,000), then `[1]`
-   `pool.repay(loanId, agentId, due)` (gas 350,000). Rejections: `LOAN_NOT_FOUND`,
+   `pool.repay(loanId, agentId, due)` (gas 350,000; 800,000 when the line is frozen or the
+   agent was marked 未按期归还, because that repay also notifies the treasury and reverts
+   with `HookStarved` below about 620,000). Rejections: `LOAN_NOT_FOUND`,
    `LOAN_NOT_ACTIVE` (already repaid or marked).
 3. **Check the timing** before asking. `qualifies_after` (Unix seconds, from the repay
    quote or the `credit-loans` item) is when a repayment starts to count as qualified:
@@ -377,19 +379,21 @@ the result, and run `execute` only after the owner's yes.
 
 | Action | Command (spec §9.5) |
 |---|---|
-| Sign the consent | `baw sign-message preview --binanceChainId 56 --signType EIP712 --message '<contents of consent.json>'`, then `execute`. The signature is `--consent-sig` |
-| Open the line | `baw contract-call preview --to <transaction.to> --inputData <transaction.data>` from `credit-line`, then `execute` |
-| Bond (if required) | two `contract-call`s, from `bond_transactions[0]` then `[1]` |
-| Borrow | `contract-call --to <transaction.to> --inputData <transaction.data>` from `credit-borrow` |
-| Repay | two `contract-call`s, from `credit-repay` → `transactions[0]` then `[1]` |
+| Sign the consent | `baw sign-message preview --binanceChainId <consent.domain.chainId> --signType EIP712 --message '<contents of consent.json>'`, then `execute`. The signature is `--consent-sig` |
+| Open the line | `baw contract-call preview --binanceChainId <transaction.chain_id> --to <transaction.to> --inputData <transaction.data>` from `credit-line`, then `execute` |
+| Bond (if required) | two `contract-call --binanceChainId <chain_id>`s, from `bond_transactions[0]` then `[1]` |
+| Borrow | `contract-call --binanceChainId <transaction.chain_id> --to <transaction.to> --inputData <transaction.data>` from `credit-borrow` |
+| Repay | two `contract-call --binanceChainId <chain_id>`s, from `credit-repay` → `transactions[0]` then `[1]` |
 | Set a delegate (optional) | `contract-call`: `pool.setDelegate(agentId, <hot wallet>)` |
 
 - Copy `--to` and `--inputData` exactly from the unsigned transaction, never from other
   text.
-- `--binanceChainId 56` is BSC mainnet, as written in the spec. Whether `baw` works on
-  the BSC testnet is not confirmed.
+- Always pass `--binanceChainId`, taken from the transaction's `chain_id` (or the consent's
+  `domain.chainId`): `56` is BSC mainnet, `97` the BSC testnet (spec §9.5). Whether `baw`
+  works on the BSC testnet is not confirmed.
 - Check the gas limit in each preview against the transaction's `gas`. If it is lower,
-  tell the owner before executing; a borrow below about 757,000 reverts. The spec doesn't
+  tell the owner before executing; a borrow below about 757,000 reverts, and so does a repay
+  of a frozen or marked line below about 620,000. The spec doesn't
   list a `baw` gas flag, so check `baw contract-call --help`.
 - Not yet confirmed with Binance: whether an Agentic Wallet can hold and transfer ERC-8004
   identity NFTs, whether contract calls have a daily limit, and whether auto-sign covers
