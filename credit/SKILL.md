@@ -198,7 +198,7 @@ one-at-a-time slot until it is used or expires.
    line has ended, nothing is outstanding and 4 days have passed since the deposit. It is
    forfeited if a draw is marked 未按期归还. With the owner's yes, send
    `bond_transactions[0]` (`U.approve(bond, 5 U)`, gas 100,000), then
-   `bond_transactions[1]` (`bond.deposit(agentId)`, gas 300,000), then repeat step 1. If
+   `bond_transactions[1]` (`bond.deposit(agentId)`, gas 350,000), then repeat step 1. If
    `notes` says a previous owner's bond is still held, the deposit refunds it to them in
    the same transaction. Alternatively, wait until that bond has been returned and apply
    for a line without a bond.
@@ -265,7 +265,7 @@ with a reason code instead of a transaction that would revert.
    - `transaction`: `pool.borrow(agentId, amount, term, to, maxFee)` with `maxFee` equal
      to the quoted `fee`, `to` = the pool, `gas` 1,000,000.
 3. Show the borrow preview (Output formats) and wait for the owner's yes.
-4. Send it with a gas limit of at least `transaction.gas` (1,000,000). Below about 757,000
+4. Send it with a gas limit of at least `transaction.gas` (1,000,000). Below about 875,000
    it reverts with `HookStarved`: gas is spent and nothing is borrowed. Unused gas is not
    charged.
 5. Run `credit-loans --agent-id <agentId> --status active` for the new draw's `loan_id`
@@ -293,7 +293,7 @@ with a reason code instead of a transaction that would revert.
    `[0]` `U.approve(pool, due)` (gas 100,000), then `[1]`
    `pool.repay(loanId, agentId, due)` (gas 450,000; 800,000 when the line is frozen or the
    agent was marked 未按期归还, because that repay also notifies the treasury and reverts
-   with `HookStarved` below about 620,000). Rejections: `LOAN_NOT_FOUND`,
+   with `HookStarved` below about 730,000). Rejections: `LOAN_NOT_FOUND`,
    `LOAN_NOT_ACTIVE` (already repaid or marked).
 3. **Check the timing** before asking. `qualifies_after` (Unix seconds, from the repay
    quote or the `credit-loans` item) is when a repayment starts to count as qualified:
@@ -392,8 +392,8 @@ the result, and run `execute` only after the owner's yes.
   `domain.chainId`): `56` is BSC mainnet, `97` the BSC testnet (spec §9.5). Whether `baw`
   works on the BSC testnet is not confirmed.
 - Check the gas limit in each preview against the transaction's `gas`. If it is lower,
-  tell the owner before executing; a borrow below about 757,000 reverts, and so does a repay
-  of a frozen or marked line below about 620,000. The spec doesn't
+  tell the owner before executing; a borrow below about 875,000 reverts, and so does a repay
+  of a frozen or marked line below about 730,000. The spec doesn't
   list a `baw` gas flag, so check `baw contract-call --help`.
 - Not yet confirmed with Binance: whether an Agentic Wallet can hold and transfer ERC-8004
   identity NFTs, whether contract calls have a daily limit, and whether auto-sign covers
