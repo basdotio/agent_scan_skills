@@ -23,12 +23,15 @@ Examples:
 
 The credit-* subcommands (BAS Credit) never sign or send anything: the backend
 returns unsigned transactions and the owner's wallet signs and broadcasts them.
+A business rejection prints {"ok": false, "reason", "next_step", "data"} and
+exits 3.
 """
 import argparse
 import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -261,17 +264,23 @@ def cmd_leaderboard(a):
     emit(out)
 
 
-# ── BAS Credit (spec 20261201_bsc-agent-credit-spec.md §9.3) ───────────────
-# Backend routes follow the same convention as every route above: registered as
-# `agent/credit/...`, served by the public gateway as `/agent/api/credit/...`.
-# These commands only READ, except `credit-line`, which asks the backend to issue
-# a line invitation. Nothing here signs or broadcasts a transaction.
+# ── BAS Credit (backend API: erc8004 docs/credit_line_api.md) ──────────────
+# Same convention as every route above: the backend registers `agent/credit/...`
+# (router.go) and the public gateway serves it as `/agent/api/credit/...`, the
+# way `agent/identity/...` is served as `/agent/api/identity/...`. These commands
+# only READ, except `credit-line`, which asks the backend to issue a line
+# invitation. Nothing here signs or broadcasts a transaction.
 
 CREDIT_PATH = "/agent/credit"
-CREDIT_REJECTED_EXIT = 3          # business rejection with data.reason (§7 reason code)
-CREDIT_SLOW_TIMEOUT = 90.0        # eligibility/line may re-run a Doctor check (spec F-1)
-U_DECIMALS = 18                   # $U has 18 decimals (spec §2)
+CREDIT_REJECTED_EXIT = 3          # business rejection: code 1 with data.reason
+# eligibility/line may run a Doctor re-check on the spot, which the backend caps
+# at about 45 s; 60 s covers that plus the rest of the review and the network.
+CREDIT_SLOW_TIMEOUT = 60.0
+U_DECIMALS = 18                   # $U has 18 decimals
 LOAN_STATUSES = ("active", "repaid", "defaulted")
+LOANS_MAX_PAGE_SIZE = 100         # backend caps page_size at 100
+AI_NAME_MAX_LEN = 128             # backend limit for check?name= (without ".ai")
+CONSENT_FIELDS = ("agentId", "sponsorId", "owner", "maxPremiumBps", "nonce", "deadline")
 
 _UINT_RE = re.compile(r"[0-9]+")
 _ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
@@ -282,10 +291,12 @@ def call_credit(base: str, method: str, path: str, timeout: float,
                 query: Optional[Dict[str, Any]] = None, body: Any = None) -> Any:
     """Call a credit endpoint; return `data`, or report a business rejection and exit.
 
-    Spec §9.3: a rejection is `code != 0` with `data.reason`, and some rejections
-    (e.g. INVITE_PENDING) also carry the pending transaction, so the caller needs
-    `data`. Prints {"ok": false, "reason": ..., "data": {...}} to stdout and exits 3.
-    A rejection without `data` behaves like every other command (stderr, exit 1).
+    A rejection is `code: 1` with `data.reason` and `data.next_step`; some carry
+    more (`retry_at`, `bond_transactions`, or the pending `transaction` for
+    INVITE_PENDING), so the caller needs `data`. Prints
+    {"ok": false, "reason": ..., "next_step": ..., "data": {...}} to stdout and
+    exits 3. A failure without `data` ("Internal Error") behaves like every other
+    command: stderr, exit 1.
     """
     env = _request(base, method, CREDIT_PATH + path, timeout, query, body)
     if not isinstance(env, dict):
@@ -298,7 +309,7 @@ def call_credit(base: str, method: str, path: str, timeout: float,
         fail(f"backend rejected {method} {CREDIT_PATH + path}: {env.get('msg') or '(no msg)'}")
     print(f"error: backend rejected {method} {CREDIT_PATH + path}: "
           f"{data.get('reason') or env.get('msg') or '(no reason)'}", file=sys.stderr)
-    emit({"ok": False, "reason": data.get("reason"), "data": data})
+    emit({"ok": False, "reason": data.get("reason"), "next_step": data.get("next_step"), "data": data})
     sys.exit(CREDIT_REJECTED_EXIT)
 
 
@@ -306,7 +317,8 @@ def _without_score(value: Any) -> Any:
     """Return a copy with every `score_onchain` key removed.
 
     Spec §10: the on-chain score is only one input to raising a line and is never
-    shown as a number; raise progress is in `raise_progress`.
+    shown as a number; raise progress is in `raise_progress`. Works for the single
+    record (`agent_id` query) and for `{query, agents: [...]}` (address / name).
     """
     if isinstance(value, dict):
         return {k: _without_score(v) for k, v in value.items() if k != "score_onchain"}
@@ -315,8 +327,13 @@ def _without_score(value: Any) -> Any:
     return value
 
 
-def _load_consent(path: str) -> Dict[str, Any]:
-    """Read the consent JSON object returned by credit-eligibility (file path or '-')."""
+def _load_consent(path: str, agent_id: str) -> Dict[str, Any]:
+    """Read the `consent` object from credit-eligibility (file path or '-').
+
+    The backend accepts the whole EIP-712 typed data (it reads `message`) or the
+    message alone. Checks the six message fields and the agentId locally so a
+    wrong file fails before the request; everything else is the backend's job.
+    """
     try:
         if path == "-":
             raw = sys.stdin.read()
@@ -330,7 +347,16 @@ def _load_consent(path: str) -> Dict[str, Any]:
     except json.JSONDecodeError:
         fail("consent file is not valid JSON")
     if not isinstance(consent, dict) or not consent:
-        fail("consent must be a JSON object: the consent returned by credit-eligibility, unmodified")
+        fail("consent must be a JSON object: the `consent` returned by credit-eligibility, unmodified")
+    message = consent.get("message", consent)
+    if not isinstance(message, dict):
+        fail("consent.message must be a JSON object")
+    missing = [k for k in CONSENT_FIELDS if message.get(k) in (None, "")]
+    if missing:
+        fail(f"consent is missing {', '.join(missing)}: save the `consent` object from "
+             "credit-eligibility, not the whole response")
+    if str(message["agentId"]).strip() != agent_id:
+        fail(f"consent is for agentId {message['agentId']}, not {agent_id}")
     return consent
 
 
@@ -351,8 +377,10 @@ def _address(value: str) -> str:
 
 
 def _ai_name(value: str) -> str:
+    """Binance Agent ID name, with or without ".ai" (the backend accepts both)."""
     v = value.strip()
-    if len(v) <= len(".ai") or not v.lower().endswith(".ai"):
+    bare = v[:-len(".ai")] if v.lower().endswith(".ai") else v
+    if not bare or len(bare) > AI_NAME_MAX_LEN or any(unicodedata.category(ch) == "Cc" for ch in bare):
         raise argparse.ArgumentTypeError(f"expected a Binance Agent ID name like example.ai, got {value!r}")
     return v
 
@@ -369,6 +397,13 @@ def _positive_int(value: str) -> int:
     if not _UINT_RE.fullmatch(v) or int(v) == 0:
         raise argparse.ArgumentTypeError(f"expected a positive integer, got {value!r}")
     return int(v)
+
+
+def _loans_page_size(value: str) -> int:
+    n = _positive_int(value)
+    if n > LOANS_MAX_PAGE_SIZE:
+        raise argparse.ArgumentTypeError(f"page size must be 1-{LOANS_MAX_PAGE_SIZE}, got {value!r}")
+    return n
 
 
 def _u_amount(value: str) -> str:
@@ -388,55 +423,65 @@ def _u_amount(value: str) -> str:
 
 
 def cmd_credit_check(a):
+    """GET /agent/credit/check: one record for agent_id, {query, agents} otherwise."""
     query = {"agent_id": a.agent_id, "address": a.address, "name": a.name}
     emit(_without_score(call_credit(a.base, "GET", "/check", a.timeout, query=query)))
 
 
 def cmd_credit_loans(a):
+    """GET /agent/credit/loans: {total, items}, newest first."""
     emit(call_credit(a.base, "GET", "/loans", a.timeout, query={
         "agent_id": a.agent_id, "status": a.status, "page": a.page, "page_size": a.page_size,
     }))
 
 
 def cmd_credit_eligibility(a):
+    """GET /agent/credit/eligibility: status ready / need_bond (exit 0) or rejected (exit 3)."""
     emit(call_credit(a.base, "GET", "/eligibility", a.timeout, query={"agent_id": a.agent_id}))
 
 
 def cmd_credit_line(a):
+    """POST /agent/credit/line {agent_id, consent, consent_sig}: invite + transaction."""
     body = {
         "agent_id": a.agent_id,
-        "consent": _load_consent(a.consent_file),
+        "consent": _load_consent(a.consent_file, a.agent_id),
         "consent_sig": a.consent_sig,
     }
     emit(call_credit(a.base, "POST", "/line", a.timeout, body=body))
 
 
 def cmd_credit_borrow(a):
+    """GET /agent/credit/tx/borrow: quote + transaction; `amount` goes in minimal units."""
     emit(call_credit(a.base, "GET", "/tx/borrow", a.timeout, query={
         "agent_id": a.agent_id, "amount": a.amount, "term_days": a.term_days, "to": a.to,
     }))
 
 
 def cmd_credit_repay(a):
+    """GET /agent/credit/tx/repay: amount due + transactions [approve, repay]."""
     emit(call_credit(a.base, "GET", "/tx/repay", a.timeout, query={"loan_id": a.loan_id}))
 
 
 def add_credit_parsers(sub, common):
-    """Register the credit-* subcommands (BAS Credit, spec §9.3)."""
+    """Register the credit-* subcommands (backend routes agent/credit/...)."""
     s = sub.add_parser("credit-check", parents=[common],
-                       help="BAS Credit record of an agent (by agent id, owner address, or .ai name)")
+                       help="BAS Credit record of an agent (by agent id, address, or .ai name)")
     who = s.add_mutually_exclusive_group(required=True)
     who.add_argument("--agent-id", dest="agent_id", type=_uint_id,
-                     help="ERC-8004 agentId on BSC (not the Agent Scan uid)")
-    who.add_argument("--address", type=_address, help="owner address; returns every linked agent")
-    who.add_argument("--name", type=_ai_name, help="Binance Agent ID name, e.g. example.ai")
+                     help="ERC-8004 agentId on BSC (not the Agent Scan uid); returns one record")
+    who.add_argument("--address", type=_address,
+                     help="owner, agent wallet or former line holder; returns {query, agents} (max 20)")
+    who.add_argument("--name", type=_ai_name,
+                     help="Binance Agent ID name, e.g. example.ai (\".ai\" optional); returns {query, agents}")
     s.set_defaults(func=cmd_credit_check)
 
-    s = sub.add_parser("credit-loans", parents=[common], help="an agent's BAS Credit draws (find loan_id)")
+    s = sub.add_parser("credit-loans", parents=[common],
+                       help="an agent's BAS Credit draws: loan_id, due_at, defaultable_at")
     s.add_argument("--agent-id", dest="agent_id", type=_uint_id, required=True)
-    s.add_argument("--status", choices=LOAN_STATUSES)
-    s.add_argument("--page", type=int, default=1)
-    s.add_argument("--page-size", dest="page_size", type=int, default=20)
+    s.add_argument("--status", choices=LOAN_STATUSES, help="omit for all")
+    s.add_argument("--page", type=_positive_int, default=1)
+    s.add_argument("--page-size", dest="page_size", type=_loans_page_size, default=20,
+                   help=f"1-{LOANS_MAX_PAGE_SIZE} (default 20)")
     s.set_defaults(func=cmd_credit_loans)
 
     s = sub.add_parser("credit-eligibility", parents=[common],
@@ -445,10 +490,10 @@ def add_credit_parsers(sub, common):
     s.set_defaults(func=cmd_credit_eligibility, min_timeout=CREDIT_SLOW_TIMEOUT)
 
     s = sub.add_parser("credit-line", parents=[common],
-                       help="submit the signed consent; returns the unsigned firstLine transaction")
+                       help="submit the signed consent; returns the invite and the unsigned firstLine transaction")
     s.add_argument("--agent-id", dest="agent_id", type=_uint_id, required=True)
     s.add_argument("--consent-file", dest="consent_file", required=True,
-                   help="JSON file with the consent from credit-eligibility, unmodified ('-' = stdin)")
+                   help="JSON file with the `consent` from credit-eligibility, unmodified ('-' = stdin)")
     s.add_argument("--consent-sig", dest="consent_sig", type=_hex_signature, required=True,
                    help="owner's EIP-712 signature over the consent")
     s.set_defaults(func=cmd_credit_line, min_timeout=CREDIT_SLOW_TIMEOUT)
@@ -465,7 +510,8 @@ def add_credit_parsers(sub, common):
 
     s = sub.add_parser("credit-repay", parents=[common],
                        help="amount due + unsigned approve and pool.repay transactions")
-    s.add_argument("--loan-id", dest="loan_id", type=_uint_id, required=True)
+    s.add_argument("--loan-id", dest="loan_id", type=_uint_id, required=True,
+                   help="loan_id from credit-loans --status active")
     s.set_defaults(func=cmd_credit_repay)
 
 
