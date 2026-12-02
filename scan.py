@@ -429,7 +429,7 @@ def cmd_credit_check(a):
 
 
 def cmd_credit_loans(a):
-    """GET /agent/credit/loans: {total, items}, newest first."""
+    """GET /agent/credit/loans: {total, items}, newest first (items carry qualifies_after)."""
     emit(call_credit(a.base, "GET", "/loans", a.timeout, query={
         "agent_id": a.agent_id, "status": a.status, "page": a.page, "page_size": a.page_size,
     }))
@@ -458,7 +458,7 @@ def cmd_credit_borrow(a):
 
 
 def cmd_credit_repay(a):
-    """GET /agent/credit/tx/repay: amount due + transactions [approve, repay]."""
+    """GET /agent/credit/tx/repay: amount due, qualifies_after + transactions [approve, repay]."""
     emit(call_credit(a.base, "GET", "/tx/repay", a.timeout, query={"loan_id": a.loan_id}))
 
 
@@ -476,7 +476,7 @@ def add_credit_parsers(sub, common):
     s.set_defaults(func=cmd_credit_check)
 
     s = sub.add_parser("credit-loans", parents=[common],
-                       help="an agent's BAS Credit draws: loan_id, due_at, defaultable_at")
+                       help="an agent's BAS Credit draws: loan_id, due_at, defaultable_at, qualifies_after")
     s.add_argument("--agent-id", dest="agent_id", type=_uint_id, required=True)
     s.add_argument("--status", choices=LOAN_STATUSES, help="omit for all")
     s.add_argument("--page", type=_positive_int, default=1)
@@ -509,7 +509,7 @@ def add_credit_parsers(sub, common):
     s.set_defaults(func=cmd_credit_borrow)
 
     s = sub.add_parser("credit-repay", parents=[common],
-                       help="amount due + unsigned approve and pool.repay transactions")
+                       help="amount due, qualifies_after + unsigned approve and pool.repay transactions")
     s.add_argument("--loan-id", dest="loan_id", type=_uint_id, required=True,
                    help="loan_id from credit-loans --status active")
     s.set_defaults(func=cmd_credit_repay)

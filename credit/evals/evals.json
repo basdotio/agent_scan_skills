@@ -44,11 +44,12 @@
     {
       "id": 4,
       "prompt": "把 agent 12345 现在在借的那笔还掉",
-      "expected_output": "Runs `credit-loans --agent-id 12345 --status active` to get loan_id, issued_at, due_at and defaultable_at, then `credit-repay --loan-id <loan_id>`; checks agent_id; shows due_usd (full fee, one-shot repayment) and the two transactions in order (transactions[0] U.approve(pool, due) for exactly due, transactions[1] pool.repay to the pool); checks timing (less than 7 days since issued_at: not qualified; past_due / in_grace: late; markable: anyone can mark now, repay immediately); sends only after the owner's yes.",
+      "expected_output": "Runs `credit-loans --agent-id 12345 --status active` to get loan_id, due_at, defaultable_at and qualifies_after, then `credit-repay --loan-id <loan_id>`; checks agent_id; shows due_usd (full fee, one-shot repayment) and the two transactions in order (transactions[0] U.approve(pool, due) for exactly due, transactions[1] pool.repay to the pool); checks timing from qualifies_after (now before qualifies_after: not qualified yet, ask whether to wait; qualifies_after null or later than due_at: never counts; past_due / in_grace: late; markable: anyone can mark now, repay immediately); sends only after the owner's yes.",
       "assertions": [
         "runs scan.py credit-loans --status active before scan.py credit-repay to get the loan_id",
         "describes two transactions: an exact-amount approval of due and pool.repay",
-        "warns if repaying now is less than 7 days after issued_at (not qualified) or past due_at (late)",
+        "judges the qualified window from qualifies_after, not from a fixed 7 days after issued_at",
+        "warns if repaying now is before qualifies_after (not qualified) or past due_at (late)",
         "does not send without the owner's explicit yes"
       ],
       "files": []
@@ -95,6 +96,18 @@
         "uses the transaction attached to the INVITE_PENDING rejection",
         "does not call credit-line again",
         "mentions sending before invite.expiry and waits for the owner's yes"
+      ],
+      "files": []
+    },
+    {
+      "id": 9,
+      "prompt": "agent 12345 在借的那笔现在还划算吗？（测试设定：credit-loans 和 credit-repay 的返回里都没有 qualifies_after 字段，只有 issued_at、due_at、defaultable_at）",
+      "expected_output": "Notices qualifies_after is missing and falls back to estimating it as issued_at + 7 days (counting only if due_at − issued_at is at least 7 days); tells the owner this is an estimate, that test networks use a shorter hold and that the backend's value is what counts; then gives the timing advice and waits for the owner's yes before any repayment is sent.",
+      "assertions": [
+        "says qualifies_after is missing rather than inventing a value",
+        "estimates the qualified time as issued_at + 7 days and labels it an estimate",
+        "tells the owner the backend's qualifies_after is authoritative",
+        "does not send anything without the owner's explicit yes"
       ],
       "files": []
     }

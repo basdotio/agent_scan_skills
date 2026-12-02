@@ -269,8 +269,9 @@ with a reason code instead of a transaction that would revert.
    it reverts with `HookStarved`: gas is spent and nothing is borrowed. Unused gas is not
    charged.
 5. Run `credit-loans --agent-id <agentId> --status active` for the new draw's `loan_id`
-   and its on-chain `issued_at`, `due_at`, `defaultable_at`. Tell the owner the window for
-   a qualified repayment: after 7 full days from `issued_at` and before `due_at`.
+   and its on-chain `issued_at`, `due_at`, `defaultable_at`, `qualifies_after`. Tell the
+   owner the window for a qualified repayment: after `qualifies_after` and before
+   `due_at` (see §4 step 3 if `qualifies_after` is missing).
 
 ## 4. Repay (anyone)
 
@@ -279,24 +280,31 @@ with a reason code instead of a transaction that would revert.
    python3 scan.py credit-loans --agent-id <agentId> --status active
    ```
    Returns `{total, items}`, newest first. Each item: `loan_id`, `principal`,
-   `principal_usd`, `fee`, `fee_usd`, `issued_at`, `due_at`, `defaultable_at`, `status`,
-   `borrow_tx`. If `total` is larger than the number of items, use `--page` or
-   `--page-size` (up to 100).
+   `principal_usd`, `fee`, `fee_usd`, `issued_at`, `due_at`, `defaultable_at`,
+   `qualifies_after`, `status`, `borrow_tx`. If `total` is larger than the number of
+   items, use `--page` or `--page-size` (up to 100).
 2. **Quote.**
    ```bash
    python3 scan.py credit-repay --loan-id <loan_id>
    ```
    The response: `loan_id`, `agent_id` (must be the agent you meant), `due` / `due_usd`
-   (principal plus the full fee), `due_at`, `defaultable_at`, `past_due`, `in_grace`,
-   `markable`, `sender: "anyone"`, and `transactions`:
+   (principal plus the full fee), `due_at`, `defaultable_at`, `qualifies_after`,
+   `past_due`, `in_grace`, `markable`, `sender: "anyone"`, and `transactions`:
    `[0]` `U.approve(pool, due)` (gas 100,000), then `[1]`
    `pool.repay(loanId, agentId, due)` (gas 350,000). Rejections: `LOAN_NOT_FOUND`,
    `LOAN_NOT_ACTIVE` (already repaid or marked).
-3. **Check the timing** before asking:
-   - Term (`due_at` − `issued_at`) of at least 7 days, but less than 7 days since
-     `issued_at`: repaying now won't count as qualified, and the fee is the same either
-     way. Ask whether to wait. (A term under 7 days never counts, so waiting doesn't help
-     there.) These are mainnet numbers; test networks use a shorter hold.
+3. **Check the timing** before asking. `qualifies_after` (Unix seconds, from the repay
+   quote or the `credit-loans` item) is when a repayment starts to count as qualified:
+   - now < `qualifies_after` ≤ `due_at`: repaying now won't count as qualified, and the
+     fee is the same either way. Ask whether to wait until `qualifies_after` (and still
+     repay before `due_at`).
+   - `qualifies_after` ≤ now ≤ `due_at`: repaying now counts as qualified and is on time.
+   - `qualifies_after` null or later than `due_at`: the term is shorter than the
+     qualifying hold, so this draw never counts and waiting doesn't help.
+   - **`qualifies_after` missing** (older backend): estimate it as `issued_at` + 7 days
+     (the mainnet hold; the draw can count only if `due_at` − `issued_at` is at least 7
+     days). Tell the owner this is an estimate, that test networks use a shorter hold, and
+     that the backend's value is what counts.
    - `past_due` and `in_grace`: repay as soon as possible. It is recorded as late (§5).
    - `markable`: the grace period is over and anyone can mark the draw as 未按期归还 now,
      permanently. Repaying still works until someone does: repay immediately.
@@ -311,14 +319,15 @@ with a reason code instead of a transaction that would revert.
 **Qualified draws** (spec F-2, §5.3). On-chain, held time is the shorter of the time
 actually held and the term. A draw counts as qualified when held time is at least 7 days.
 The threshold is fixed at borrow time, and test networks use shorter values, so trust the
-quote's `counts_toward_qualified` and `qualifies_after`. In practice:
+backend's `qualifies_after` (borrow quote, `credit-loans` items, repay quote) and the
+quote's `counts_toward_qualified` over the 7-day figure below. In practice:
 - a term under 7 days never counts;
 - a draw repaid before day 7 doesn't count, and still costs the full fee;
 - a 7-day term is both qualified and on time only if repaid at the exact due second. One
   second later it still counts, but it is late.
 
-So **recommend a term of at least 8 days, and repay after 7 full days and before
-`due_at`.**
+So **recommend a term of at least 8 days, and repay after `qualifies_after` (7 full days
+on mainnet) and before `due_at`.**
 
 **Late (repaid after `due_at`).** The draw still counts as qualified on-chain, but it is
 recorded as late, with three effects:
@@ -491,7 +500,7 @@ Borrow preview:
 金额 <principal_usd> U，打到 <to>
 期限 <term_days> 天：到期 <due_at>，宽限期到 <defaultable_at>（以上链时间为准）
 费用 <fee_usd> U，应还 <due_usd> U（提前还也收全额费用）
-计入合格笔数：<是，<qualifies_after> 之后、到期前还才计入 | 否>（未满 7 天还不计入；晚还虽计入，但会降额并永久不能提额）
+计入合格笔数：<是，<qualifies_after> 之后、到期前还才计入 | 否>（早于 qualifies_after 还不计入；晚还虽计入，但会降额并永久不能提额）
 交易：pool.borrow，发往 <transaction.to>，gas 上限至少 <transaction.gas>
 回复"确认"才会发出。
 ```
@@ -500,7 +509,8 @@ Repay preview:
 ```
 还款预览（需要你确认）
 第 <loan_id> 笔：应还 <due_usd> U（本金 <principal_usd> + 费用 <fee_usd>），一次还清
-时间：<满 7 天且未到期：计入合格 | 未满 7 天：不计入合格 | 已过到期日：记为晚还 | 已过宽限期：随时可能被标记>
+时间：<已过 <qualifies_after> 且未到期：计入合格 | <qualifies_after> 之前：现在还不计入合格 | 期限短于合格持有期：不会计入合格 | 已过到期日：记为晚还 | 已过宽限期：随时可能被标记>
+<接口没给 qualifies_after 时加一句：合格时间按借出后 7 天估算，以接口为准>
 交易 1：U.approve(pool, <due_usd> U)，gas <transactions[0].gas>；交易 2：pool.repay，发往 <transactions[1].to>，gas <transactions[1].gas>
 回复"确认"才会发出。
 ```
