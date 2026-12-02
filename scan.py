@@ -19,14 +19,21 @@ Examples:
   python3 scan.py search --semantic "real-time crypto prices"
   python3 scan.py agent --uid 86512
   python3 scan.py jobs --chain 56 --status completed --sort-by budget_usd --sort-order desc
+  python3 scan.py credit-check --agent-id 12345
+
+The credit-* subcommands (BAS Credit) never sign or send anything: the backend
+returns unsigned transactions and the owner's wallet signs and broadcasts them.
 """
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from decimal import Decimal, InvalidOperation, localcontext
+from typing import Any, Dict, Optional
 
 
 def fail(msg):
@@ -34,8 +41,9 @@ def fail(msg):
     sys.exit(1)
 
 
-def call(base, method, path, timeout, query=None, body=None):
-    """Call the backend, unwrap the envelope, return `data`."""
+def _request(base: str, method: str, path: str, timeout: float,
+             query: Optional[Dict[str, Any]] = None, body: Any = None) -> Any:
+    """Send one request and return the parsed JSON envelope (exits on transport errors)."""
     url = base.rstrip("/") + path
     if query:
         clean = {k: v for k, v in query.items() if v is not None}
@@ -60,9 +68,14 @@ def call(base, method, path, timeout, query=None, body=None):
         fail(f"backend timed out on {method} {path}")
 
     try:
-        env = json.loads(raw)
+        return json.loads(raw)
     except json.JSONDecodeError:
         fail(f"backend returned non-JSON on {method} {path}")
+
+
+def call(base, method, path, timeout, query=None, body=None):
+    """Call the backend, unwrap the envelope, return `data`."""
+    env = _request(base, method, path, timeout, query, body)
 
     if not isinstance(env, dict) or env.get("code") != 0:
         # backend `msg` is internal-facing; surface it on stderr only
@@ -248,6 +261,214 @@ def cmd_leaderboard(a):
     emit(out)
 
 
+# ── BAS Credit (spec 20261201_bsc-agent-credit-spec.md §9.3) ───────────────
+# Backend routes follow the same convention as every route above: registered as
+# `agent/credit/...`, served by the public gateway as `/agent/api/credit/...`.
+# These commands only READ, except `credit-line`, which asks the backend to issue
+# a line invitation. Nothing here signs or broadcasts a transaction.
+
+CREDIT_PATH = "/agent/credit"
+CREDIT_REJECTED_EXIT = 3          # business rejection with data.reason (§7 reason code)
+CREDIT_SLOW_TIMEOUT = 90.0        # eligibility/line may re-run a Doctor check (spec F-1)
+U_DECIMALS = 18                   # $U has 18 decimals (spec §2)
+LOAN_STATUSES = ("active", "repaid", "defaulted")
+
+_UINT_RE = re.compile(r"[0-9]+")
+_ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
+_HEX_BYTES_RE = re.compile(r"0x(?:[0-9a-fA-F]{2})+")
+
+
+def call_credit(base: str, method: str, path: str, timeout: float,
+                query: Optional[Dict[str, Any]] = None, body: Any = None) -> Any:
+    """Call a credit endpoint; return `data`, or report a business rejection and exit.
+
+    Spec §9.3: a rejection is `code != 0` with `data.reason`, and some rejections
+    (e.g. INVITE_PENDING) also carry the pending transaction, so the caller needs
+    `data`. Prints {"ok": false, "reason": ..., "data": {...}} to stdout and exits 3.
+    A rejection without `data` behaves like every other command (stderr, exit 1).
+    """
+    env = _request(base, method, CREDIT_PATH + path, timeout, query, body)
+    if not isinstance(env, dict):
+        fail(f"backend returned an unexpected envelope on {method} {CREDIT_PATH + path}")
+    if env.get("code") == 0:
+        return env.get("data", {})
+
+    data = env.get("data")
+    if not isinstance(data, dict) or not data:
+        fail(f"backend rejected {method} {CREDIT_PATH + path}: {env.get('msg') or '(no msg)'}")
+    print(f"error: backend rejected {method} {CREDIT_PATH + path}: "
+          f"{data.get('reason') or env.get('msg') or '(no reason)'}", file=sys.stderr)
+    emit({"ok": False, "reason": data.get("reason"), "data": data})
+    sys.exit(CREDIT_REJECTED_EXIT)
+
+
+def _without_score(value: Any) -> Any:
+    """Return a copy with every `score_onchain` key removed.
+
+    Spec §10: the on-chain score is only one input to raising a line and is never
+    shown as a number; raise progress is in `raise_progress`.
+    """
+    if isinstance(value, dict):
+        return {k: _without_score(v) for k, v in value.items() if k != "score_onchain"}
+    if isinstance(value, list):
+        return [_without_score(v) for v in value]
+    return value
+
+
+def _load_consent(path: str) -> Dict[str, Any]:
+    """Read the consent JSON object returned by credit-eligibility (file path or '-')."""
+    try:
+        if path == "-":
+            raw = sys.stdin.read()
+        else:
+            with open(path, encoding="utf-8") as fh:
+                raw = fh.read()
+    except OSError as e:
+        fail(f"cannot read consent file {path}: {e.strerror or e}")
+    try:
+        consent = json.loads(raw)
+    except json.JSONDecodeError:
+        fail("consent file is not valid JSON")
+    if not isinstance(consent, dict) or not consent:
+        fail("consent must be a JSON object: the consent returned by credit-eligibility, unmodified")
+    return consent
+
+
+# argparse `type=` validators: fail fast with a clear message, before any request.
+
+def _uint_id(value: str) -> str:
+    v = value.strip()
+    if not _UINT_RE.fullmatch(v) or int(v) == 0:
+        raise argparse.ArgumentTypeError(f"expected a positive integer id, got {value!r}")
+    return str(int(v))
+
+
+def _address(value: str) -> str:
+    v = value.strip()
+    if not _ADDRESS_RE.fullmatch(v):
+        raise argparse.ArgumentTypeError(f"expected a 0x-prefixed 20-byte address, got {value!r}")
+    return v
+
+
+def _ai_name(value: str) -> str:
+    v = value.strip()
+    if len(v) <= len(".ai") or not v.lower().endswith(".ai"):
+        raise argparse.ArgumentTypeError(f"expected a Binance Agent ID name like example.ai, got {value!r}")
+    return v
+
+
+def _hex_signature(value: str) -> str:
+    v = value.strip()
+    if not _HEX_BYTES_RE.fullmatch(v):
+        raise argparse.ArgumentTypeError("expected a 0x-prefixed hex signature")
+    return v
+
+
+def _positive_int(value: str) -> int:
+    v = value.strip()
+    if not _UINT_RE.fullmatch(v) or int(v) == 0:
+        raise argparse.ArgumentTypeError(f"expected a positive integer, got {value!r}")
+    return int(v)
+
+
+def _u_amount(value: str) -> str:
+    """Decimal $U amount (e.g. "5", "12.5") -> minimal-unit integer string (18 decimals)."""
+    try:
+        amount = Decimal(value.strip())
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError(f"expected an amount in U such as 5 or 12.5, got {value!r}")
+    if not amount.is_finite() or amount <= 0:
+        raise argparse.ArgumentTypeError(f"amount must be a positive number of U, got {value!r}")
+    with localcontext() as ctx:
+        ctx.prec = 80
+        scaled = amount.scaleb(U_DECIMALS)
+        if scaled != scaled.to_integral_value():
+            raise argparse.ArgumentTypeError(f"amount has more than {U_DECIMALS} decimal places: {value!r}")
+        return str(int(scaled))
+
+
+def cmd_credit_check(a):
+    query = {"agent_id": a.agent_id, "address": a.address, "name": a.name}
+    emit(_without_score(call_credit(a.base, "GET", "/check", a.timeout, query=query)))
+
+
+def cmd_credit_loans(a):
+    emit(call_credit(a.base, "GET", "/loans", a.timeout, query={
+        "agent_id": a.agent_id, "status": a.status, "page": a.page, "page_size": a.page_size,
+    }))
+
+
+def cmd_credit_eligibility(a):
+    emit(call_credit(a.base, "GET", "/eligibility", a.timeout, query={"agent_id": a.agent_id}))
+
+
+def cmd_credit_line(a):
+    body = {
+        "agent_id": a.agent_id,
+        "consent": _load_consent(a.consent_file),
+        "consent_sig": a.consent_sig,
+    }
+    emit(call_credit(a.base, "POST", "/line", a.timeout, body=body))
+
+
+def cmd_credit_borrow(a):
+    emit(call_credit(a.base, "GET", "/tx/borrow", a.timeout, query={
+        "agent_id": a.agent_id, "amount": a.amount, "term_days": a.term_days, "to": a.to,
+    }))
+
+
+def cmd_credit_repay(a):
+    emit(call_credit(a.base, "GET", "/tx/repay", a.timeout, query={"loan_id": a.loan_id}))
+
+
+def add_credit_parsers(sub, common):
+    """Register the credit-* subcommands (BAS Credit, spec §9.3)."""
+    s = sub.add_parser("credit-check", parents=[common],
+                       help="BAS Credit record of an agent (by agent id, owner address, or .ai name)")
+    who = s.add_mutually_exclusive_group(required=True)
+    who.add_argument("--agent-id", dest="agent_id", type=_uint_id,
+                     help="ERC-8004 agentId on BSC (not the Agent Scan uid)")
+    who.add_argument("--address", type=_address, help="owner address; returns every linked agent")
+    who.add_argument("--name", type=_ai_name, help="Binance Agent ID name, e.g. example.ai")
+    s.set_defaults(func=cmd_credit_check)
+
+    s = sub.add_parser("credit-loans", parents=[common], help="an agent's BAS Credit draws (find loan_id)")
+    s.add_argument("--agent-id", dest="agent_id", type=_uint_id, required=True)
+    s.add_argument("--status", choices=LOAN_STATUSES)
+    s.add_argument("--page", type=int, default=1)
+    s.add_argument("--page-size", dest="page_size", type=int, default=20)
+    s.set_defaults(func=cmd_credit_loans)
+
+    s = sub.add_parser("credit-eligibility", parents=[common],
+                       help="tier, per-check result, next step and the consent to sign")
+    s.add_argument("--agent-id", dest="agent_id", type=_uint_id, required=True)
+    s.set_defaults(func=cmd_credit_eligibility, min_timeout=CREDIT_SLOW_TIMEOUT)
+
+    s = sub.add_parser("credit-line", parents=[common],
+                       help="submit the signed consent; returns the unsigned firstLine transaction")
+    s.add_argument("--agent-id", dest="agent_id", type=_uint_id, required=True)
+    s.add_argument("--consent-file", dest="consent_file", required=True,
+                   help="JSON file with the consent from credit-eligibility, unmodified ('-' = stdin)")
+    s.add_argument("--consent-sig", dest="consent_sig", type=_hex_signature, required=True,
+                   help="owner's EIP-712 signature over the consent")
+    s.set_defaults(func=cmd_credit_line, min_timeout=CREDIT_SLOW_TIMEOUT)
+
+    s = sub.add_parser("credit-borrow", parents=[common],
+                       help="quote + unsigned pool.borrow transaction")
+    s.add_argument("--agent-id", dest="agent_id", type=_uint_id, required=True)
+    s.add_argument("--amount", type=_u_amount, required=True,
+                   help="amount in U, e.g. 5 (sent to the backend in 18-decimal minimal units)")
+    s.add_argument("--term-days", dest="term_days", type=_positive_int, required=True,
+                   help="term in days (recommended >= 8)")
+    s.add_argument("--to", type=_address, required=True, help="address that receives the U")
+    s.set_defaults(func=cmd_credit_borrow)
+
+    s = sub.add_parser("credit-repay", parents=[common],
+                       help="amount due + unsigned approve and pool.repay transactions")
+    s.add_argument("--loan-id", dest="loan_id", type=_uint_id, required=True)
+    s.set_defaults(func=cmd_credit_repay)
+
+
 # ── argument parser ────────────────────────────────────────────────────────
 
 def build_parser():
@@ -329,6 +550,8 @@ def build_parser():
     s.add_argument("--page-size", dest="page_size", type=int, default=50)
     s.set_defaults(func=cmd_leaderboard)
 
+    add_credit_parsers(sub, common)
+
     return p
 
 
@@ -338,8 +561,9 @@ def main():
     args.base = getattr(args, "base", None) or os.environ.get("AGENT_SCAN_API_BASE")
     if not args.base:
         fail("backend base URL is required — set AGENT_SCAN_API_BASE or pass --base")
-    args.timeout = getattr(args, "timeout", None) or float(
-        os.environ.get("AGENT_SCAN_TIMEOUT", "15"))
+    # Slow credit endpoints set `min_timeout`; an explicit --timeout still wins.
+    args.timeout = getattr(args, "timeout", None) or max(
+        float(os.environ.get("AGENT_SCAN_TIMEOUT", "15")), getattr(args, "min_timeout", 0.0))
     args.func(args)
 
 
