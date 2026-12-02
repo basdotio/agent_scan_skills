@@ -291,7 +291,7 @@ with a reason code instead of a transaction that would revert.
    (principal plus the full fee), `due_at`, `defaultable_at`, `qualifies_after`,
    `past_due`, `in_grace`, `markable`, `sender: "anyone"`, and `transactions`:
    `[0]` `U.approve(pool, due)` (gas 100,000), then `[1]`
-   `pool.repay(loanId, agentId, due)` (gas 350,000; 800,000 when the line is frozen or the
+   `pool.repay(loanId, agentId, due)` (gas 450,000; 800,000 when the line is frozen or the
    agent was marked 未按期归还, because that repay also notifies the treasury and reverts
    with `HookStarved` below about 620,000). Rejections: `LOAN_NOT_FOUND`,
    `LOAN_NOT_ACTIVE` (already repaid or marked).
