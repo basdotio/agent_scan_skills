@@ -210,8 +210,9 @@ line; the pool is not paused.
    unsigned transactions, `U.approve(pool, due)` and `pool.repay(loanId, agentId, due)`.
    Suggested gas is 350,000.
 3. **Check the timing** before asking:
-   - Less than 7 days since the draw: repaying now won't count as qualified, and the fee
-     is the same either way. Ask whether to wait.
+   - Term of at least 7 days, but less than 7 days since the draw: repaying now won't
+     count as qualified, and the fee is the same either way. Ask whether to wait. (A term
+     under 7 days never counts, so waiting doesn't help there.)
    - Past `dueAt`: repay as soon as possible. It is recorded as late (§5), but it is still
      accepted until someone marks the draw after `defaultableAt`.
 4. With the owner's yes, send the approval, then the repayment (full amount only). If the
@@ -226,15 +227,16 @@ The threshold is fixed at borrow time, and test networks use shorter values, so 
 quote's flag. In practice:
 - a term under 7 days never counts;
 - a draw repaid before day 7 doesn't count, and still costs the full fee;
-- a 7-day term counts only if repaid at the exact due second.
+- a 7-day term is both qualified and on time only if repaid at the exact due second. One
+  second later it still counts, but it is late.
 
 So **recommend a term of at least 8 days, and repay after 7 full days and before
 `dueAt`.**
 
 **Late (repaid after `dueAt`).** The draw still counts as qualified on-chain, but it is
 recorded as late, with three effects:
-- a line above 5 U is trimmed back to 5 U: the unused part right away, the rest as draws
-  are repaid;
+- a line above 5 U is trimmed back to 5 U by the BAS keeper: the unused part first, the
+  rest as outstanding draws are repaid;
 - this agent permanently loses the raise to 25 U;
 - if the line ends and is reopened later, it reopens at 5 U.
 
@@ -366,7 +368,7 @@ Borrow preview:
 金额 <X> U，打到 <to>
 期限 <N> 天：到期 <dueAt>，宽限期到 <defaultableAt>
 费用 <fee> U（提前还也收全额）
-计入合格笔数：<是 | 否>（满 7 天后、到期前还才计入；晚还会降额并永久不能提额）
+计入合格笔数：<是 | 否>（建议满 7 天后、到期前还：未满 7 天不计入；晚还虽计入，但会降额并永久不能提额）
 交易：pool.borrow，发往 <pool>，gas 上限至少 1,000,000
 回复"确认"才会发出。
 ```
