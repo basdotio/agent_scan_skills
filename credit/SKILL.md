@@ -140,7 +140,11 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
   `principal_out_usd`, `next_due_at` (earliest due time of the outstanding draws, else
   null), `past_due`.
 - `raise_progress`: only for a treasury line below 25 U, else null. `next_line_usd`,
-  `qualified_needed`, `days_needed`, `blocked_by_late`.
+  `qualified_needed`, `days_needed`, `seconds_needed`, `blocked_by_late`.
+  `seconds_needed` is the same wait in seconds, rounded up (older backends may omit
+  it). `days_needed` rounds up to whole days, so any wait under a day reads 1 (a 1-hour
+  testnet seasoning too): when `seconds_needed` is under 86400, give the wait in hours,
+  or in minutes under an hour, rounded up; otherwise use `days_needed`.
 - `defaulted: true`: this agent was marked 未按期归还, permanently, and `default` is
   `{at, amount, amount_usd, tx}` (date, amount, transaction).
 - `owner_defaulted: true`: the owner address has a 未按期归还 mark, possibly from another
@@ -484,7 +488,7 @@ Counterparty check:
 别人代还 <repaid_by_other> 笔；打给他人 <paid_to_other> 笔
 未按期归还：无 | 有（<default.at>，<default.amount_usd> U，<default.tx 链接>），永久记录
 owner 地址：无未按期归还记录 | 有未按期归还记录
-提额进度（到 <next_line_usd> U）：合格还款 <qualified>/<qualified + qualified_needed><，还需 <days_needed> 天><，因晚还不能提额>
+提额进度（到 <next_line_usd> U）：合格还款 <qualified>/<qualified + qualified_needed><，还需 <days_needed> 天 | <N> 小时 | <N> 分钟><，因晚还不能提额>
 证据：<first_tx / last_tx 链接>
 ```
 No line open: replace the 额度 line with `额度：目前没有`. No record:
