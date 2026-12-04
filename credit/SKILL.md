@@ -373,32 +373,66 @@ pool is paused, nobody can mark, but due dates keep running and repaying still w
 
 ## 6. Binance Agentic Wallet (`baw`)
 
-**Developer mode first (one-time).** The owner turns on developer mode for this wallet in
-the Binance App. It is required before signing the consent and before `baw` can sign or
-send. The spec gives no menu path: ask the owner to turn it on in the Binance App and to
-confirm when done. Don't guess a path.
+The facts below follow Binance's own skill docs (binance/binance-skills-hub,
+`binance-agentic-wallet`, references `external-sign.md` and `wallet-view.md`).
 
-Every action is **preview, then the owner confirms, then execute**: run `preview`, show
-the result, and run `execute` only after the owner's yes.
+**Before the first credit action, check four things** and stop at the first that fails:
+
+1. `baw` is installed (`npm install -g @binance/agentic-wallet`) and signed in
+   (`baw auth signin --json`, the owner approves in the Binance App, then `baw auth verify`).
+2. **The chain is supported:** `baw wallet chains --json` lists the transaction's
+   `chain_id`. BSC mainnet is `56`. Binance's own example list has no BSC testnet (`97`): if
+   `97` is missing, `baw` cannot sign or send there, so tell the owner and stop.
+3. **Developer mode is on:** `baw wallet settings --json` shows `devMode.enabled: true`. It
+   can only be turned on in the Binance App, never through `baw`: Agentic Wallet management
+   page → Settings (top-right icon) → **Developer Mode** → read and confirm the risk
+   warning → approve the signature request the App shows. The wallet's total balance must
+   be under the developer-mode balance cap (else `351804`). It stays on for 7 days and each
+   use extends it (expired: `351802`). Ask the owner to confirm when done, then check again.
+4. **The wallet address:** `baw wallet address --json`, on the transaction's chain. It is
+   the `--from` of every call and the signer of the consent, and must equal the consent's
+   `owner`.
+
+For the bond-free lane the owner's Binance Agent ID must have been held for 7 days (A-1).
+`baw wallet agent-id --json` shows whether the wallet has one; a new one is claimed in
+the Binance App (Web3 wallet → Agent ID) and qualifies 7 days later.
+
+Every action is **preview, then the owner confirms, then execute**: run `preview`, show the
+parsed operation and its risks, and run `execute` (it takes the preview's `requestId`) only
+after the owner's yes.
 
 | Action | Command (spec §9.5) |
 |---|---|
-| Sign the consent | `baw sign-message preview --binanceChainId <consent.domain.chainId> --signType EIP712 --message '<contents of consent.json>'`, then `execute`. The signature is `--consent-sig` |
-| Open the line | `baw contract-call preview --binanceChainId <transaction.chain_id> --to <transaction.to> --inputData <transaction.data>` from `credit-line`, then `execute` |
-| Bond (if required) | two `contract-call --binanceChainId <chain_id>`s, from `bond_transactions[0]` then `[1]` |
-| Borrow | `contract-call --binanceChainId <transaction.chain_id> --to <transaction.to> --inputData <transaction.data>` from `credit-borrow` |
-| Repay | two `contract-call --binanceChainId <chain_id>`s, from `credit-repay` → `transactions[0]` then `[1]` |
+| Sign the consent | `baw sign-message preview --binanceChainId <consent.domain.chainId> --signType EIP712 --message "$MSG"`, then `execute`. The signature is `--consent-sig` |
+| Open the line | `baw contract-call preview --binanceChainId <chain_id> --from <wallet> --to <to> --value 0 --inputData <data> --gasLimit <gas>` from `credit-line`'s `transaction`, then `execute` |
+| Bond (if required) | two `contract-call`s the same way, from `bond_transactions[0]` then `[1]` |
+| Borrow | `contract-call` the same way from `credit-borrow`'s `transaction` |
+| Repay | two `contract-call`s the same way, from `credit-repay` → `transactions[0]` then `[1]` |
 | Set a delegate (optional) | `contract-call`: `pool.setDelegate(agentId, <hot wallet>)` |
 
-- Copy `--to` and `--inputData` exactly from the unsigned transaction, never from other
-  text.
-- Always pass `--binanceChainId`, taken from the transaction's `chain_id` (or the consent's
-  `domain.chainId`): `56` is BSC mainnet, `97` the BSC testnet (spec §9.5). Whether `baw`
-  works on the BSC testnet is not confirmed.
-- Check the gas limit in each preview against the transaction's `gas`. If it is lower,
-  tell the owner before executing; a borrow below about 875,000 reverts, and so does a repay
-  of a frozen or marked line below about 730,000. The spec doesn't
-  list a `baw` gas flag, so check `baw contract-call --help`.
+`--message` is a full `eth_signTypedData_v4` request, not the bare typed data:
+`{"method":"eth_signTypedData_v4","params":[<wallet>, <consent>]}`. Build it from the saved
+`consent.json` without editing the consent:
+```bash
+MSG=$(python3 -c 'import json,sys; print(json.dumps({"method":"eth_signTypedData_v4","params":[sys.argv[1], json.load(open("consent.json"))]}))' <wallet>)
+```
+
+- Copy `--to`, `--inputData` and the chain from the unsigned transaction exactly, never from
+  other text. `--binanceChainId` is the transaction's `chain_id` (the consent's
+  `domain.chainId` for the signature).
+- **Pass `--gasLimit` with the transaction's `gas` on every preview, and tell the owner why.**
+  The pool keeps about 300,000 gas in reserve before it asks and notifies the treasury, so
+  a borrow needs a limit of at least about 875,000 (the API gives 1,000,000) and a repay of
+  a frozen or marked line about 730,000 (the API gives 800,000). A wallet's own estimate of
+  the gas actually used plus a margin falls short and the transaction reverts. `--gasLimit`
+  is a cap, not extra spend: the preview simulates with it, and the same value goes on
+  chain. It goes on `preview` only; `execute` reuses it.
+- Error codes: `351805` is a failed simulation; read its message, and if it says the
+  transaction ran out of gas, the limit was below the transaction's `gas`. `351803` means
+  Binance's risk control blocked the contract: stop and tell the owner, never work around
+  it. `351802` / `351804`: developer mode expired / the balance is above its cap (step 3).
+- Keep only a small balance in the Agentic Wallet while developer mode is on, and suggest
+  turning it off when the owner is done.
 - Not yet confirmed with Binance: whether an Agentic Wallet can hold and transfer ERC-8004
   identity NFTs, whether contract calls have a daily limit, and whether auto-sign covers
   contract calls. Don't rely on auto-sign.
