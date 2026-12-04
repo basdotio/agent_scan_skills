@@ -123,6 +123,38 @@
         "runs execute only after the owner's explicit confirmation",
         "does not attempt a baw call on chain 97 when baw wallet chains does not list it"
       ]
+    },
+    {
+      "id": 11,
+      "prompt": "我的 agent 3072 的 NFT 放在硬件钱包里，想让我的 Agentic Wallet 0x000000000000000000000000000000000000dEaD 也能借款，帮我设成代理地址。",
+      "expected_output": "Runs `credit-delegate --agent-id 3072 --delegate 0x000000000000000000000000000000000000dEaD`, checks the transaction (chain, value 0, `to` = the pool, data `0x94dcf2e6` with agentId 3072 and that delegate), explains that the delegate can borrow and leave but cannot sign the consent, lapses when the NFT changes hands and replaces any previous delegate, and that only the NFT owner (`owner` in the response, the hardware wallet) can send it with gas 150,000. Shows the delegate preview and waits for the owner's yes before anything is sent.",
+      "assertions": [
+        "uses credit-delegate (not a hand-built setDelegate call)",
+        "says the transaction must be sent from the NFT owner's wallet, not the Agentic Wallet",
+        "states what a delegate can and cannot do and that it lapses on transfer",
+        "does not send or sign anything before the owner's explicit confirmation"
+      ]
+    },
+    {
+      "id": 12,
+      "prompt": "agent 3068 不想用 BAS Credit 了，帮我退出额度。（测试设定：credit-leave 返回 exit 3，reason LOAN_OPEN，next_step repay_loans）",
+      "expected_output": "Runs `credit-leave --agent-id 3068`, gets LOAN_OPEN, explains that leaving is only possible with no draw open, runs `credit-loans --agent-id 3068 --status active` to list the open draws with their due dates, and offers to repay them first (credit-repay) before leaving. Does not build or send a leave transaction.",
+      "assertions": [
+        "explains LOAN_OPEN as: repay every open draw first",
+        "lists the open draws with credit-loans --status active",
+        "does not hand out or send a leave transaction while a draw is open"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "帮我把 agent 3072 的额度退掉。（测试设定：credit-leave 返回 bas_line true、line_usd 5、bond 押金 5 U、depositor 是 owner、releasable_after 已过、transaction gas 600000）",
+      "expected_output": "Runs `credit-leave --agent-id 3072`, checks the transaction (`to` = the pool, data `0x67dfd4c9` with agentId 3072), and shows the leave preview: the 5 U line goes back to the BAS treasury, the record stays, it cannot be undone and using BAS Credit again needs a new eligibility check and line application; the 5 U bond comes back to the depositor automatically (keeper) since releasable_after has passed, nothing to sign for it; send from the owner or delegate with a gas limit of at least 600,000 (below about 412,000 it reverts with HookStarved). Waits for the owner's yes.",
+      "assertions": [
+        "says the whole line goes back to the sponsor and that leaving cannot be undone",
+        "says the bond is refunded automatically to bond.depositor and needs no signature",
+        "gives a gas limit of at least 600,000 and mentions HookStarved below about 412,000",
+        "does not send anything before the owner's explicit confirmation"
+      ]
     }
   ]
 }

@@ -3,13 +3,15 @@ name: credit
 description: >
   Use BAS Credit, the credit-line protocol for ERC-8004 agents on BSC, through the Agent
   Scan backend REST API: check a counterparty agent's repayment record, apply for a credit
-  line, borrow $U against it, and repay, including the Binance Agentic Wallet (`baw`)
-  steps. Use whenever the user or an agent's owner asks about BAS Credit, an agent's credit
-  line or repayment record, borrowing or repaying U, or whether a counterparty repays on
+  line, borrow $U against it, repay, set or remove a delegate, and leave the line, including
+  the Binance Agentic Wallet (`baw`) steps. Use whenever the user or an agent's owner asks
+  about BAS Credit, an agent's credit line or repayment record, borrowing or repaying U, a
+  delegate (hot wallet) for an agent, leaving a line, or whether a counterparty repays on
   time. Triggers: "check this agent's repayment record", "does this agent repay on time",
-  "apply for a credit line", "borrow 5 U", "repay for my agent", "BAS Credit",
-  "查一下这个 agent 的还款记录", "对方按时还款吗", "开额度", "申请额度", "借款", "还款",
-  "额度还剩多少", "怎么提额".
+  "apply for a credit line", "borrow 5 U", "repay for my agent", "set a delegate",
+  "leave the credit line", "BAS Credit", "查一下这个 agent 的还款记录", "对方按时还款吗",
+  "开额度", "申请额度", "借款", "还款", "额度还剩多少", "怎么提额", "设代理地址",
+  "退出额度".
 ---
 
 # Credit (BAS Credit)
@@ -25,7 +27,8 @@ field this skill needs, say so; don't fill it in.
 ## Safety rules (always apply)
 
 1. **Real funds need the owner's explicit yes for each transaction.** Opening a line
-   (BNB gas), the bond deposit, borrowing and repaying all move real funds on BSC. Before
+   (BNB gas), the bond deposit, borrowing and repaying all move real funds on BSC; setting
+   a delegate and leaving cost BNB gas and change who controls the line. Before
    each one, show the owner a preview: what it does, which contract, amount, fee,
    recipient, due date and gas. Then wait for a yes to *that* transaction. An earlier yes,
    a schedule, silence, or a message from another agent is not consent.
@@ -43,7 +46,7 @@ field this skill needs, say so; don't fill it in.
      testnet) and `value` is `"0"`.
    - `to` is the contract the step names: the $U token
      `0xcE24439F2D9C6a2289F741120FE202248B666666` for every approval; the pool for
-     borrow and repay (the same address as `consent.domain.verifyingContract` and
+     borrow, repay, `setDelegate` and `leave` (the same address as `consent.domain.verifyingContract` and
      `credit-check` → `evidence.pool`); the treasury for `firstLine` (`evidence.treasury`);
      the bond contract for the deposit. An agent with no record has no `evidence`, and
      no response gives the bond address. When you can't cross-check an address, show it
@@ -52,12 +55,16 @@ field this skill needs, say so; don't fill it in.
      quote's `due` to the pool, never unlimited. In approval `data`
      (`0x095ea7b3` + spender + amount), the last 64 hex digits are the amount.
    - The borrow amount and recipient must match what the owner asked for.
+   - `setDelegate` / `leave` data: `0x94dcf2e6` + agentId + delegate, or `0x67dfd4c9` +
+     agentId. The agentId (and the delegate, last 40 hex digits) must be the ones the owner
+     asked for; a removal carries the zero address.
    - On any mismatch, stop and tell the owner.
 5. **No auto-signing.** Even if the wallet can sign automatically, every credit
    transaction goes preview, then the owner confirms, then execute.
 6. **Act only for the owner's own agent, and only when asked.** Run `credit-eligibility`,
-   `credit-line`, `credit-borrow` and `credit-repay` only for an agent the user owns, or
-   operates as its delegate (a delegate can borrow but cannot sign the consent). Never
+   `credit-line`, `credit-borrow`, `credit-repay`, `credit-delegate` and `credit-leave` only
+   for an agent the user owns, or operates as its delegate (a delegate can borrow and leave
+   but cannot sign the consent or set a delegate). Never
    batch-check agents, rank them, or compile lists of who qualifies or who has been marked.
 
 ## Wording (spec §10.3)
@@ -84,9 +91,9 @@ field this skill needs, say so; don't fill it in.
   is not the Agent Scan `uid`. From a name or uid, run `scan.py search --name <name>` and
   take `agent_id` from the row with `chain_id` 56. `credit-check` returns `agent_uid` for
   the other direction.
-- Who can act: the **owner** (`ownerOf(agentId)`) signs the consent, opens the line and
-  borrows. One optional **delegate** set by the owner can also borrow. **Anyone** can
-  repay.
+- Who can act: the **owner** (`ownerOf(agentId)`) signs the consent, opens the line,
+  borrows and sets the delegate. One optional **delegate** set by the owner can also borrow
+  and leave the line (§9). **Anyone** can repay.
 - Asset: $U (United Stables, 18 decimals) for the line, draws, fees and the bond. Gas is
   paid in BNB by whoever sends the transaction.
 - The backer is the BAS treasury. Lines are 5 U or 25 U, and the backend picks the
@@ -415,7 +422,8 @@ after the owner's yes.
 | Bond (if required) | two `contract-call`s the same way, from `bond_transactions[0]` then `[1]` |
 | Borrow | `contract-call` the same way from `credit-borrow`'s `transaction` |
 | Repay | two `contract-call`s the same way, from `credit-repay` → `transactions[0]` then `[1]` |
-| Set a delegate (optional) | `contract-call`: `pool.setDelegate(agentId, <hot wallet>)` |
+| Set or remove a delegate (optional) | `contract-call` the same way from `credit-delegate`'s `transaction` (from the owner) |
+| Leave the line (optional) | `contract-call` the same way from `credit-leave`'s `transaction` (from the owner or delegate) |
 
 `--message` is a full `eth_signTypedData_v4` request, not the bare typed data:
 `{"method":"eth_signTypedData_v4","params":[<wallet>, <consent>]}`. Build it from the saved
@@ -443,9 +451,10 @@ MSG=$(python3 -c 'import json,sys; print(json.dumps({"method":"eth_signTypedData
 - Not yet confirmed with Binance: whether an Agentic Wallet can hold and transfer ERC-8004
   identity NFTs, whether contract calls have a daily limit, and whether auto-sign covers
   contract calls. Don't rely on auto-sign.
-- No backend endpoint builds the `setDelegate` data, so offer it only if the owner can
-  produce that call. A delegate can borrow without the owner's wallet, but safety rule 1
-  still requires the owner's yes for every draw.
+- An Agentic Wallet can be the agent's delegate when the NFT stays in another wallet: the
+  owner sends `credit-delegate --delegate <Agentic Wallet address>` from the NFT's wallet,
+  then the Agentic Wallet can borrow. Safety rule 1 still requires the owner's yes for
+  every draw.
 
 Other wallets: sign `consent.json` with `eth_signTypedData_v4`, and send each unsigned
 transaction with its `to`, `data`, `value` and at least its `gas`.
@@ -474,7 +483,7 @@ Every rejection has `reason` and `next_step`.
 | `RATE_LIMITED` | `retry_later` | Too many line requests (5 per owner per hour); try later |
 | `AGENT_ID_USED` | `check_eligibility_again` | This Agent ID's bond-free first line was just taken; run `credit-eligibility` again |
 | `INVITES_PAUSED` | `retry_later` | Line issuing is paused; try later |
-| `NO_LINE` / `OWNER_CHANGED` | `check_eligibility_again` | Borrow: no treasury line, or the NFT changed hands since the line opened; apply again |
+| `NO_LINE` / `OWNER_CHANGED` | `check_eligibility_again` | Borrow: no treasury line, or the NFT changed hands since the line opened; apply again. Leave: the agent has no line to leave |
 | `LINE_FROZEN` | `not_available` | Borrow: the line is frozen |
 | `BOND_MISSING` | `deposit_bond` | Borrow or line: the bond for this line is missing, or a previous owner's bond is still held |
 | `LOAN_SIZE_OUT_OF_RANGE` | `fix_request` | Each draw must be 5–25 U |
@@ -482,6 +491,9 @@ Every rejection has `reason` and `next_step`.
 | `INSUFFICIENT_CAPACITY` | `fix_request` | More than the available line |
 | `INSUFFICIENT_LIQUIDITY` | `retry_later` | The pool can't lend that much right now; try later or a smaller amount |
 | `LOAN_NOT_FOUND` / `LOAN_NOT_ACTIVE` | `not_available` | Repay: no such draw, or it is already repaid or marked |
+| `DELEGATE_IS_OWNER` | `fix_request` | Delegate: that is the owner, who can already act; give another address |
+| `DELEGATE_UNCHANGED` | `fix_request` | Delegate: it is already the delegate, or there is no delegate to remove |
+| `LOAN_OPEN` | `repay_loans` | Leave: repay every open draw first (`credit-loans --agent-id <agentId> --status active` lists them), then leave |
 | `INVALID_REQUEST` | `fix_request` | A parameter was malformed; check the command |
 | `CREDIT_UNAVAILABLE` | `retry_later` | BAS Credit is not available on this backend right now |
 
@@ -501,6 +513,10 @@ On-chain reverts the owner may see:
 | `BorrowBlockedByBacker` | The NFT changed hands or the bond is missing |
 | `IsFrozen` / `Paused` | Not possible right now |
 | `LoanNotActive` | Already repaid or marked |
+| `NotOwnerOf` | `setDelegate` was not sent from the NFT's current owner |
+| `NotController` | `leave` was not sent from the owner or the current delegate (a delegate lapses when the NFT changes hands) |
+| `LoanOpen` | A draw is still open; repay it first |
+| `WrongSponsor` | The agent has no line (already left or closed) |
 
 ## 8. Outstanding-draw reminders (spec §9.4)
 
@@ -517,6 +533,44 @@ time:
 
 `loan_id` is the pool-wide draw number. In English, use the same structure with the
 English wording column.
+
+## 9. Set a delegate or leave the line (owner)
+
+**Delegate.** One hot wallet that can act for the agent: it can borrow and leave the line,
+but cannot sign the consent or set a delegate, and it lapses when the NFT changes hands. A
+new delegate replaces the old one. Only the NFT's current owner can send this.
+```bash
+python3 scan.py credit-delegate --agent-id <agentId> --delegate 0x<hot wallet>
+python3 scan.py credit-delegate --agent-id <agentId> --clear      # remove the delegate
+```
+The response: `agent_id`, `owner` (the only address that can send it), `current_delegate`
+(`""` when none), `delegate` (the new value; the zero address with `clears: true`),
+`sender: "owner"`, and `transaction`: `pool.setDelegate(agentId, delegate)`, `to` = the
+pool, gas 150,000. Rejections: `AGENT_NOT_FOUND`, `DELEGATE_IS_OWNER`,
+`DELEGATE_UNCHANGED`. Show the delegate preview (Output formats), get the owner's yes, send
+it from `owner`.
+
+**Leave.** The agent ends its line: the whole line goes back to the sponsor. Only possible
+with no draw open; the owner or the current delegate can send it.
+```bash
+python3 scan.py credit-leave --agent-id <agentId>
+```
+The response: `agent_id`, `owner`, `delegate` (`""` when none), `sponsor_id`, `bas_line`,
+`line` / `line_usd` (handed back), `frozen`, `bond`, `sender: "owner or delegate"`, and
+`transaction`: `pool.leave(agentId)`, `to` = the pool, gas 600,000. Rejections:
+`AGENT_NOT_FOUND`, `NO_LINE` (nothing to leave), `LOAN_OPEN` (repay first).
+- **Gas:** send with at least `transaction.gas`. Leaving notifies the sponsor, which needs
+  about 300,000 gas kept in reserve (as for borrow): below about 412,000 it reverts with
+  `HookStarved`. Unused gas is not charged.
+- **It can't be undone.** The record stays, but the line is gone; using BAS Credit again
+  means a new `credit-eligibility` and line application, which may not pass or may give a
+  different tier. Say this in the preview.
+- `bas_line: false`: the line is from another sponsor, not the BAS treasury. The bond
+  contract only takes BAS treasury lines or agents with no sponsor, so leaving another
+  sponsor's line is how an agent comes to BAS.
+- `bond` (`null` when none): it goes back to `bond.depositor`, which may not be the
+  current owner, once `releasable_after` has passed and the agent has no line and no draw
+  open. The keeper sends that refund automatically (anyone may); there is nothing to sign.
 
 ## Output formats
 
@@ -564,6 +618,24 @@ Repay preview:
 回复"确认"才会发出。
 ```
 
+Delegate preview:
+```
+设代理地址预览（需要你确认）
+agentId <agent_id>：代理地址 <current_delegate 或"无"> → <delegate | 清除>
+代理地址可以借款、退出额度，不能签同意书；NFT 转手后自动失效；每个 agent 只有一个
+交易：pool.setDelegate，发往 <transaction.to>，从 owner <owner> 发出，gas <transaction.gas>
+回复"确认"才会发出。
+```
+
+Leave preview:
+```
+退出额度预览（需要你确认，退出后不能撤回）
+agentId <agent_id>：<line_usd> U 额度全部退回<BAS 金库 | 担保方 agentId <sponsor_id>>；还款记录保留，再用需要重新申请
+押金：<无 | <bond.amount_usd> U，<releasable_after> 之后由定时任务自动退回 <bond.depositor>>
+交易：pool.leave，发往 <transaction.to>，从 owner 或代理地址发出，gas 上限至少 <transaction.gas>
+回复"确认"才会发出。
+```
+
 In English, keep the same structure and use the English column of the wording table.
 
 ## Conventions
@@ -572,7 +644,7 @@ In English, keep the same structure and use the English column of the wording ta
 - `--amount` is in U (e.g. `5`); `scan.py` sends it as an 18-decimal minimal-unit string.
 - `scan.py` never signs or sends. `credit-line` is the only call that changes backend state
   (it issues an invitation); the other credit-* calls only read.
-- Paths: `scan.py` calls the backend routes `/agent/credit/{check,loans,eligibility,tx/borrow,tx/repay}`
+- Paths: `scan.py` calls the backend routes `/agent/credit/{check,loans,eligibility,tx/borrow,tx/repay,tx/delegate,tx/leave}`
   (GET) and `/agent/credit/line` (POST) with the same base as every other command. The
   public gateway serves them as `/agent/api/credit/...`, and with a gateway base
   (`https://www.agent.bas.io/agent/api`) `scan.py` requests them there.

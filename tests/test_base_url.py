@@ -44,6 +44,8 @@ COMMANDS: Dict[str, Tuple[List[str], List[str]]] = {
     "credit-borrow": (["--agent-id", "12345", "--amount", "5", "--term-days", "14", "--to", WALLET],
                       ["/agent/credit/tx/borrow"]),
     "credit-repay": (["--loan-id", "7"], ["/agent/credit/tx/repay"]),
+    "credit-delegate": (["--agent-id", "12345", "--delegate", WALLET], ["/agent/credit/tx/delegate"]),
+    "credit-leave": (["--agent-id", "12345"], ["/agent/credit/tx/leave"]),
 }
 SEMANTIC_SEARCH = (["search", "--semantic", "crypto prices"], ["/agent/identity/search/semantic"])
 BACKEND_ROUTES = {r for _, routes in [*COMMANDS.values(), SEMANTIC_SEARCH] for r in routes}

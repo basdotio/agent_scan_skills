@@ -312,6 +312,7 @@ CONSENT_FIELDS = ("agentId", "sponsorId", "owner", "maxPremiumBps", "nonce", "de
 
 _UINT_RE = re.compile(r"[0-9]+")
 _ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
+ZERO_ADDRESS = "0x" + "0" * 40      # credit-delegate --clear: pool.setDelegate(id, 0) removes it
 _HEX_BYTES_RE = re.compile(r"0x(?:[0-9a-fA-F]{2})+")
 
 
@@ -404,6 +405,14 @@ def _address(value: str) -> str:
     return v
 
 
+def _delegate_address(value: str) -> str:
+    """Delegate to set: a non-zero address (removing the delegate is --clear)."""
+    v = _address(value)
+    if int(v, 16) == 0:
+        raise argparse.ArgumentTypeError("the zero address removes the delegate: use --clear instead")
+    return v
+
+
 def _ai_name(value: str) -> str:
     """Binance Agent ID name, with or without ".ai" (the backend accepts both)."""
     v = value.strip()
@@ -490,6 +499,19 @@ def cmd_credit_repay(a):
     emit(call_credit(a.base, "GET", "/tx/repay", a.timeout, query={"loan_id": a.loan_id}))
 
 
+def cmd_credit_delegate(a):
+    """GET /agent/credit/tx/delegate: unsigned pool.setDelegate for the NFT owner (--clear sends 0x0)."""
+    delegate = ZERO_ADDRESS if a.clear else a.delegate
+    emit(call_credit(a.base, "GET", "/tx/delegate", a.timeout, query={
+        "agent_id": a.agent_id, "delegate": delegate,
+    }))
+
+
+def cmd_credit_leave(a):
+    """GET /agent/credit/tx/leave: line handed back, bond refund time + unsigned pool.leave."""
+    emit(call_credit(a.base, "GET", "/tx/leave", a.timeout, query={"agent_id": a.agent_id}))
+
+
 def add_credit_parsers(sub, common):
     """Register the credit-* subcommands (backend routes agent/credit/...)."""
     s = sub.add_parser("credit-check", parents=[common],
@@ -541,6 +563,20 @@ def add_credit_parsers(sub, common):
     s.add_argument("--loan-id", dest="loan_id", type=_uint_id, required=True,
                    help="loan_id from credit-loans --status active")
     s.set_defaults(func=cmd_credit_repay)
+
+    s = sub.add_parser("credit-delegate", parents=[common],
+                       help="unsigned pool.setDelegate (owner only): set or remove the agent's delegate")
+    s.add_argument("--agent-id", dest="agent_id", type=_uint_id, required=True)
+    which = s.add_mutually_exclusive_group(required=True)
+    which.add_argument("--delegate", type=_delegate_address,
+                       help="hot wallet that may borrow and leave for the agent (not sign the consent)")
+    which.add_argument("--clear", action="store_true", help="remove the current delegate")
+    s.set_defaults(func=cmd_credit_delegate)
+
+    s = sub.add_parser("credit-leave", parents=[common],
+                       help="unsigned pool.leave (owner or delegate): end the line, no loan may be open")
+    s.add_argument("--agent-id", dest="agent_id", type=_uint_id, required=True)
+    s.set_defaults(func=cmd_credit_leave)
 
 
 # ── argument parser ────────────────────────────────────────────────────────
