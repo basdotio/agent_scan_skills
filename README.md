@@ -20,11 +20,13 @@ server and these skills are two separate ways to consume the same backend.
 
 ## Shared CLI — `scan.py`
 
-All skills call `scan.py`. It needs only `python3` (no pip install).
+All skills call `scan.py`, which sits at the root of this repo. It needs only `python3`
+(no pip install).
 
 ```bash
-export AGENT_SCAN_API_BASE=<backend base url>     # required (or pass --base)
+export AGENT_SCAN_API_BASE=https://www.agent.bas.io/agent/api   # required (or pass --base)
 
+cd "$AGENT_SCAN_SKILLS_DIR"    # the clone (see Install); or run "$AGENT_SCAN_SKILLS_DIR/scan.py"
 python3 scan.py leaderboard --board commerce --ecosystem
 python3 scan.py search --name price
 python3 scan.py search --semantic "real-time crypto prices"
@@ -42,6 +44,19 @@ python3 scan.py credit-line --agent-id 12345 --consent-file consent.json --conse
 python3 scan.py credit-borrow --agent-id 12345 --amount 5 --term-days 14 --to 0x<recipient>
 python3 scan.py credit-repay --loan-id 7
 ```
+
+`AGENT_SCAN_API_BASE` takes either of two base styles; `scan.py` maps every backend route
+`/agent/<rest>` (table below) onto it:
+
+| Base | Example | Route `/agent/credit/check` is requested at |
+|------|---------|---------------------------------------------|
+| Public gateway (base path ends with `/agent/api`) | `https://www.agent.bas.io/agent/api` | `https://www.agent.bas.io/agent/api/credit/check` |
+| Backend root (self-hosted backend) | `http://<host>:<port>` | `http://<host>:<port>/agent/credit/check` |
+
+The gateway serves only `/agent/api/...`, so the site root (`https://www.agent.bas.io`) as a
+base gets HTTP 404 on every command. Trailing slashes are ignored. Only a base path that
+*ends* with the whole segments `/agent/api` is treated as the gateway (`.../agent/api/v2`
+is not).
 
 Each subcommand calls the backend, unwraps the `{code,status,msg,data}` envelope, and
 prints `data` as JSON. On error it prints to stderr and exits non-zero. Run
@@ -78,17 +93,55 @@ The `credit-*` subcommands differ in three ways:
 | `credit-repay` | `GET /agent/credit/tx/repay?loan_id=` |
 
 Paths are backend routes (`server/api/router.go` registers `agent/...`), called with the
-same base as every other command. The public gateway serves them under `/agent/api/...`,
-so the backend's API document writes the credit routes as `/agent/api/credit/...`. The
+same base as every other command. The public gateway serves them under `/agent/api/...`
+(so the backend's API document writes the credit routes as `/agent/api/credit/...`);
+with a gateway base `scan.py` requests them there, as in the table above. The
 backend also has `GET /agent/credit/pool` (site-wide totals); no subcommand uses it. A
 backend without the credit routes answers HTTP 404; one that has them but is not
 configured rejects every credit call with `CREDIT_UNAVAILABLE`.
 
+Regression tests (stdlib only): `python3 -m unittest discover -s tests -v`.
+
 ## Install
 
-The skills and `scan.py` travel together — install the whole `agent_scan_skills/`
-folder. Copy it into your agent client's skills directory (or a project's
-`.claude/skills/`). Set `AGENT_SCAN_API_BASE` so `scan.py` can reach the backend.
+Claude Code loads a skill only from `<skills dir>/<skill-name>/SKILL.md`: `~/.claude/skills/`
+for all your projects, or a project's `.claude/skills/`. A skill one level deeper, such as
+`<skills dir>/agent_scan_skills/credit/SKILL.md`, is not loaded, so don't copy this whole
+repo into a skills directory. Keep the clone in one place and put each skill folder in the
+skills directory on its own; the skills find `scan.py` through `AGENT_SCAN_SKILLS_DIR`.
+
+1. Clone the repo once, somewhere stable:
+   ```bash
+   git clone https://github.com/basdotio/agent_scan_skills.git ~/agent_scan_skills
+   ```
+2. Add to your shell profile (e.g. `~/.zshrc`), then restart your agent client so its
+   shell sees them:
+   ```bash
+   export AGENT_SCAN_SKILLS_DIR="$HOME/agent_scan_skills"            # the clone; scan.py is here
+   export AGENT_SCAN_API_BASE=https://www.agent.bas.io/agent/api     # public gateway
+   # self-hosted backend: export AGENT_SCAN_API_BASE=http://<host>:<port>   (its root)
+   ```
+3. Link each skill you want into the skills directory. Links follow `git pull`:
+   ```bash
+   mkdir -p ~/.claude/skills
+   for s in find-agent vet-agent ecosystem-report investigate-jobs credit; do
+     ln -sfn "$AGENT_SCAN_SKILLS_DIR/$s" ~/.claude/skills/"$s"
+   done
+   ```
+   For one project only, link into `<project>/.claude/skills/` instead. Copying a skill
+   folder (`cp -R "$AGENT_SCAN_SKILLS_DIR/credit" ~/.claude/skills/`) also works, as long as
+   `AGENT_SCAN_SKILLS_DIR` is set; copy it again after you update the clone.
+4. Check: `python3 "$AGENT_SCAN_SKILLS_DIR/scan.py" leaderboard --page-size 1` prints JSON,
+   and `/skills` in Claude Code lists the skills you linked.
+
+Each SKILL.md runs `python3 "$AGENT_SCAN_SKILLS_DIR/scan.py"`. If that variable is not set,
+it falls back to `scan.py` one level above the skill's own folder, which is the clone root
+when the skill folder is a link into the clone (step 3) or still inside it. Other agent
+clients: install the same way into the directory they load skills from.
+
+Upgrading from the earlier instruction (the whole `agent_scan_skills/` folder copied into a
+skills directory): Claude Code does not load skills nested that way. Move that copy out of
+the skills directory (or replace it with a fresh clone) and follow steps 1–4.
 
 ## Conventions (shared by all skills)
 

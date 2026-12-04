@@ -12,6 +12,9 @@ application error (code != 0) or any HTTP/network failure it prints the reason t
 stderr and exits 1.
 
 Base URL is REQUIRED: set env AGENT_SCAN_API_BASE or pass --base. Backend needs no auth.
+Either style works (see backend_url):
+  public gateway  https://www.agent.bas.io/agent/api   (serves /agent/api/<rest>)
+  backend root    http://<backend host:port>           (serves /agent/<rest>)
 
 Examples:
   python3 scan.py leaderboard --board commerce --ecosystem
@@ -44,10 +47,34 @@ def fail(msg):
     sys.exit(1)
 
 
+# Every handler names a backend route (`/agent/...`, as server/api/router.go
+# registers it). The public gateway serves only `/agent/api/<rest>` and rewrites
+# it to the backend's `/agent/<rest>`, so a base whose path ends with the gateway
+# prefix drops the route's own `/agent`.
+BACKEND_ROUTE_PREFIX = "/agent"
+GATEWAY_BASE_SUFFIX = "/agent/api"
+
+
+def backend_url(base: str, route: str) -> str:
+    """URL for backend `route` under `base` (trailing slashes on `base` are ignored).
+
+    https://h/agent/api  + /agent/credit/check -> https://h/agent/api/credit/check
+    https://h[/prefix]   + /agent/credit/check -> https://h[/prefix]/agent/credit/check
+    Only a base whose *path* ends with the whole segments `/agent/api` is a
+    gateway; `agent/api` anywhere else (host, `/agent/api/v2`, `/x-agent/api`)
+    leaves the route as is.
+    """
+    root = base.rstrip("/")
+    is_gateway = urllib.parse.urlsplit(root).path.endswith(GATEWAY_BASE_SUFFIX)
+    if is_gateway and route.startswith(BACKEND_ROUTE_PREFIX + "/"):
+        return root + route[len(BACKEND_ROUTE_PREFIX):]
+    return root + route
+
+
 def _request(base: str, method: str, path: str, timeout: float,
              query: Optional[Dict[str, Any]] = None, body: Any = None) -> Any:
     """Send one request and return the parsed JSON envelope (exits on transport errors)."""
-    url = base.rstrip("/") + path
+    url = backend_url(base, path)
     if query:
         clean = {k: v for k, v in query.items() if v is not None}
         if clean:
@@ -267,7 +294,8 @@ def cmd_leaderboard(a):
 # ── BAS Credit (backend API: erc8004 docs/credit_line_api.md) ──────────────
 # Same convention as every route above: the backend registers `agent/credit/...`
 # (router.go) and the public gateway serves it as `/agent/api/credit/...`, the
-# way `agent/identity/...` is served as `/agent/api/identity/...`. These commands
+# way `agent/identity/...` is served as `/agent/api/identity/...` (backend_url
+# maps one to the other from the base). These commands
 # only READ, except `credit-line`, which asks the backend to issue a line
 # invitation. Nothing here signs or broadcasts a transaction.
 
@@ -524,7 +552,8 @@ def build_parser():
     # level (or vice-versa); env/default are resolved in main() after parsing.
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--base", default=argparse.SUPPRESS,
-                        help="backend base URL (required; env AGENT_SCAN_API_BASE or this flag)")
+                        help="public gateway https://<host>/agent/api or backend root URL "
+                             "(required; env AGENT_SCAN_API_BASE or this flag)")
     common.add_argument("--timeout", type=float, default=argparse.SUPPRESS,
                         help="request timeout seconds (default 15)")
 
@@ -607,6 +636,12 @@ def main():
     args.base = getattr(args, "base", None) or os.environ.get("AGENT_SCAN_API_BASE")
     if not args.base:
         fail("backend base URL is required — set AGENT_SCAN_API_BASE or pass --base")
+    args.base = args.base.strip()
+    base_parts = urllib.parse.urlsplit(args.base)
+    if (base_parts.scheme not in ("http", "https") or not base_parts.netloc
+            or base_parts.query or base_parts.fragment):
+        fail(f"backend base URL must be an http(s) URL without ?query or #fragment, such as "
+             f"https://www.agent.bas.io/agent/api; got {args.base!r}")
     # Slow credit endpoints set `min_timeout`; an explicit --timeout still wins.
     args.timeout = getattr(args, "timeout", None) or max(
         float(os.environ.get("AGENT_SCAN_TIMEOUT", "15")), getattr(args, "min_timeout", 0.0))

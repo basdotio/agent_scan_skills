@@ -102,9 +102,15 @@ field this skill needs, say so; don't fill it in.
 ## Prerequisite
 
 ```bash
-export AGENT_SCAN_API_BASE=<backend base url>   # required (or pass --base)
+export AGENT_SCAN_SKILLS_DIR=<path to the agent_scan_skills clone>   # where scan.py is
+export AGENT_SCAN_API_BASE=https://www.agent.bas.io/agent/api        # required (or pass --base)
+python3 "$AGENT_SCAN_SKILLS_DIR/scan.py" <subcommand>
 ```
-Run `python3 <path-to>/agent_scan_skills/scan.py <subcommand>`.
+The commands below write `scan.py` for short. If `AGENT_SCAN_SKILLS_DIR` is not set, use
+`scan.py` one level above this skill's folder (`${CLAUDE_SKILL_DIR}/../scan.py` in Claude
+Code): that is the clone root when this folder is linked from the clone. If neither has
+`scan.py`, ask the user where their clone is (README, Install). For a self-hosted backend,
+set `AGENT_SCAN_API_BASE` to its root URL (`http://<host>:<port>`); `scan.py` handles both.
 
 The backend always answers HTTP 200 with `{code, status, msg, data}`; `scan.py` prints
 `data`. Exit codes:
@@ -115,7 +121,8 @@ The backend always answers HTTP 200 with `{code, status, msg, data}`; `scan.py` 
 - `2`: bad arguments.
 
 If the backend has the routes but BAS Credit is not configured, every call is rejected
-with `CREDIT_UNAVAILABLE` (exit 3). A backend without the routes answers HTTP 404 (exit 1).
+with `CREDIT_UNAVAILABLE` (exit 3). A backend without the routes answers HTTP 404 (exit 1),
+and so does a base without `/agent/api` on the public gateway (e.g. `https://www.agent.bas.io`).
 
 ## 1. Check a counterparty's record
 
@@ -567,6 +574,7 @@ In English, keep the same structure and use the English column of the wording ta
   (it issues an invitation); the other credit-* calls only read.
 - Paths: `scan.py` calls the backend routes `/agent/credit/{check,loans,eligibility,tx/borrow,tx/repay}`
   (GET) and `/agent/credit/line` (POST) with the same base as every other command. The
-  public gateway serves them as `/agent/api/credit/...`.
+  public gateway serves them as `/agent/api/credit/...`, and with a gateway base
+  (`https://www.agent.bas.io/agent/api`) `scan.py` requests them there.
 - Unrelated to `scan.py agent` (`/agent/identity/credits`), which is the 8183 and feedback
   profile.
