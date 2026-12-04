@@ -43,6 +43,8 @@ python3 scan.py credit-eligibility --agent-id 12345
 python3 scan.py credit-line --agent-id 12345 --consent-file consent.json --consent-sig 0x<sig>
 python3 scan.py credit-borrow --agent-id 12345 --amount 5 --term-days 14 --to 0x<recipient>
 python3 scan.py credit-repay --loan-id 7
+python3 scan.py credit-delegate --agent-id 12345 --delegate 0x<hot wallet>   # or --clear
+python3 scan.py credit-leave --agent-id 12345
 ```
 
 `AGENT_SCAN_API_BASE` takes either of two base styles; `scan.py` maps every backend route
@@ -91,6 +93,8 @@ The `credit-*` subcommands differ in three ways:
 | `credit-line` | `POST /agent/credit/line` `{agent_id, consent, consent_sig}` |
 | `credit-borrow` | `GET /agent/credit/tx/borrow?agent_id=&amount=&term_days=&to=` |
 | `credit-repay` | `GET /agent/credit/tx/repay?loan_id=` |
+| `credit-delegate` | `GET /agent/credit/tx/delegate?agent_id=&delegate=` (`--clear` sends the zero address) |
+| `credit-leave` | `GET /agent/credit/tx/leave?agent_id=` |
 
 Paths are backend routes (`server/api/router.go` registers `agent/...`), called with the
 same base as every other command. The public gateway serves them under `/agent/api/...`
