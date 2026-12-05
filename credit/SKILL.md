@@ -142,9 +142,12 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
 `--address` matches the owner, the agent wallet, or a former line holder. Each record:
 - `agent_id`, `agent_uid` (Agent Scan uid, for **vet-agent** or `scan.py agent --uid`;
   can be null), `name` (the `.ai` name of the line holder, else the previous holder, else
-  the NFT holder; null if none), `has_record`.
-- `has_record: false`: nothing else is returned. Say "还没有记录". It is not a score of 0
-  and not a negative signal.
+  the NFT holder; null if none), `exists`, `has_record`.
+- `exists`: whether the agentId is registered on the BSC ERC-8004 registry the pool uses.
+  `exists: false` means there is no such agent: say the agentId is not registered (check
+  the number and the chain) rather than "no record".
+- `has_record: false` (with `exists: true`): nothing else is returned. Say "还没有记录".
+  It is not a score of 0 and not a negative signal.
 - `line` (null when no line is open): `amount`, `amount_usd`, `available_usd`, `backer`
   (`"treasury"` = BAS 金库, otherwise the backing identity's agentId), `bonded`, `basis`
   (`bond` 押金 · `agent_id` Agent ID 免押金 · `agent_id_work` Agent ID 加履约 免押金 ·
