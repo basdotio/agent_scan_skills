@@ -233,7 +233,14 @@ one-at-a-time slot until it is used or expires.
    than the invitation's expiry (now + 15 minutes). Limit: 5 requests per owner per hour.
    ```bash
    python3 scan.py credit-line --agent-id <agentId> --consent-file consent.json --consent-sig 0x<signature>
+   # Agentic Wallet: pass baw's signature and its separate signatureRecovery (§6)
+   python3 scan.py credit-line --agent-id <agentId> --consent-file consent.json \
+     --consent-sig <signature> --consent-sig-recovery <signatureRecovery>
    ```
+   `--consent-sig` takes the signature with or without `0x`. The pool accepts 65 bytes
+   ending in v = 27 or 28; with `--consent-sig-recovery`, `scan.py` appends v to a
+   64-byte signature or turns a final 0/1 into 27/28 (and refuses if the two disagree).
+   Without it the bytes go as given (a contract wallet's signature can end in 0 or 1).
    The backend reruns every check (it may also re-check with the Doctor; same wait as
    step 1), then signs an invitation. Success (exit 0): `status: ready`,
    `next_step: send_transaction`, `tier`, `checks` (now including C-9 to C-12), `notes`,
@@ -417,8 +424,8 @@ after the owner's yes.
 
 | Action | Command (spec §9.5) |
 |---|---|
-| Sign the consent | `baw sign-message preview --binanceChainId <consent.domain.chainId> --signType EIP712 --message "$MSG"`, then `execute`. The signature is `--consent-sig` |
-| Open the line | `baw contract-call preview --binanceChainId <chain_id> --from <wallet> --to <to> --value 0 --inputData <data> --gasLimit <gas>` from `credit-line`'s `transaction`, then `execute` |
+| Sign the consent | `baw sign-message preview --binanceChainId <consent.domain.chainId> --signType EIP712 --message "$MSG" --json`, then `baw sign-message execute --requestId <requestId> --json`. Its `data.signature` (hex, no `0x`) is `--consent-sig` and `data.signatureRecovery` (e.g. `01`) is `--consent-sig-recovery`. If `status` is `PENDING_CONFIRMATION`, the owner approves in the App and `baw sign-message result --order-id <orderId> --json` returns the same two fields |
+| Open the line | `baw contract-call preview --binanceChainId <chain_id> --from <wallet> --to <to> --value 0 --inputData <data> --gasLimit <gas> --json` from `credit-line`'s `transaction`, then `baw contract-call execute --requestId <requestId> --json` |
 | Bond (if required) | two `contract-call`s the same way, from `bond_transactions[0]` then `[1]` |
 | Borrow | `contract-call` the same way from `credit-borrow`'s `transaction` |
 | Repay | two `contract-call`s the same way, from `credit-repay` → `transactions[0]` then `[1]` |
@@ -436,7 +443,8 @@ MSG=$(python3 -c 'import json,sys; print(json.dumps({"method":"eth_signTypedData
   other text. `--binanceChainId` is the transaction's `chain_id` (the consent's
   `domain.chainId` for the signature).
 - **Pass `--gasLimit` with the transaction's `gas` on every preview, and tell the owner why.**
-  The pool keeps about 300,000 gas in reserve before it asks and notifies the treasury, so
+  The pool keeps about 317,000 gas in reserve before it asks and notifies the treasury
+  (`HOOK_GAS × 64/63 + HOOK_OVERHEAD` in `PoolLib.sol`), so
   a borrow needs a limit of at least about 875,000 (the API gives 1,000,000) and a repay of
   a frozen or marked line about 730,000 (the API gives 800,000). A wallet's own estimate of
   the gas actually used plus a margin falls short and the transaction reverts. `--gasLimit`
@@ -502,7 +510,8 @@ On-chain reverts the owner may see:
 | Revert | Meaning |
 |---|---|
 | `InviteExpired` / `InviteUsed` | Apply again |
-| `NotInvited` | Apply again; also happens if the NFT moved after review or issuing is paused |
+| `NotInvited` | The invitation key was revoked (issuing paused), or the invitation does not match the consent's owner, amount or lane; apply again |
+| `BadConsent` | The NFT changed hands since review (the consent's owner is no longer `ownerOf`), the consent's nonce was already used, or the signature does not verify (wrong signer, or a v other than 27/28); start again from `credit-eligibility` |
 | `BondRequired` | Deposit the bond first |
 | `StaleBond` | A previous owner's bond is still in place |
 | `HookStarved` | Gas limit too low |
@@ -560,7 +569,7 @@ The response: `agent_id`, `owner`, `delegate` (`""` when none), `sponsor_id`, `b
 `transaction`: `pool.leave(agentId)`, `to` = the pool, gas 600,000. Rejections:
 `AGENT_NOT_FOUND`, `NO_LINE` (nothing to leave), `LOAN_OPEN` (repay first).
 - **Gas:** send with at least `transaction.gas`. Leaving notifies the sponsor, which needs
-  about 300,000 gas kept in reserve (as for borrow): below about 412,000 it reverts with
+  about 317,000 gas kept in reserve (as for borrow): below about 412,000 it reverts with
   `HookStarved`. Unused gas is not charged.
 - **It can't be undone.** The record stays, but the line is gone; using BAS Credit again
   means a new `credit-eligibility` and line application, which may not pass or may give a
