@@ -16,13 +16,16 @@ Agent Scan MCP server — it talks to the backend REST API through the shared CL
 
 ## Prerequisite
 
-`scan.py` ships in the parent `agent_scan_skills/` folder. Point it at the backend:
-
 ```bash
-export AGENT_SCAN_API_BASE=<backend base url>   # required (or pass --base)
+export AGENT_SCAN_SKILLS_DIR=<path to the agent_scan_skills clone>   # where scan.py is
+export AGENT_SCAN_API_BASE=https://www.agent.bas.io/agent/api        # required (or pass --base)
+python3 "$AGENT_SCAN_SKILLS_DIR/scan.py" <subcommand>
 ```
-
-Run it as `python3 <path-to>/agent_scan_skills/scan.py <subcommand>`.
+The commands below write `scan.py` for short. If `AGENT_SCAN_SKILLS_DIR` is not set, use
+`scan.py` one level above this skill's folder (`${CLAUDE_SKILL_DIR}/../scan.py` in Claude
+Code): that is the clone root when this folder is linked from the clone. If neither has
+`scan.py`, ask the user where their clone is (README, Install). For a self-hosted backend,
+set `AGENT_SCAN_API_BASE` to its root URL (`http://<host>:<port>`); `scan.py` handles both.
 
 ## Workflow
 
