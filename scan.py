@@ -423,10 +423,65 @@ def _ai_name(value: str) -> str:
 
 
 def _hex_signature(value: str) -> str:
+    """Hex signature, with or without 0x (Binance's Agentic Wallet returns it without)."""
     v = value.strip()
-    if not _HEX_BYTES_RE.fullmatch(v):
-        raise argparse.ArgumentTypeError("expected a 0x-prefixed hex signature")
-    return v
+    body = v[2:] if v[:2] in ("0x", "0X") else v
+    if not _HEX_BYTES_RE.fullmatch("0x" + body):
+        raise argparse.ArgumentTypeError("expected a hex signature (0x prefix optional)")
+    return "0x" + body
+
+
+def _sig_recovery(value: str) -> int:
+    """`signatureRecovery` from `baw sign-message execute --json`: 0/1 ("00", "01", "0x01")
+    or 27/28 ("27", "28", "1b", "1c"). Returns the recovery id, 0 or 1."""
+    v = value.strip().lower()
+    try:
+        if v.startswith("0x"):
+            n = int(v[2:], 16)
+        elif v in ("0", "1", "27", "28"):
+            n = int(v)
+        else:
+            n = int(v, 16)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"recovery must be 0/1 or 27/28, got {value!r}")
+    if n >= 27:
+        n -= 27
+    if n not in (0, 1):
+        raise argparse.ArgumentTypeError(f"recovery must be 0/1 or 27/28, got {value!r}")
+    return n
+
+
+def normalize_consent_sig(sig: str, recovery: Optional[int]) -> str:
+    """What the pool checks: 65 bytes r||s||v with v 27 or 28 (OZ ECDSA, low s).
+
+    Binance's Agentic Wallet (external-sign.md, `sign-message execute`) returns `signature`
+    without 0x and the recovery separately (`signatureRecovery`, e.g. "01"); its docs do
+    not say whether `signature` is 64 (r||s) or 65 bytes. With a recovery, 64 bytes get v
+    appended and a 65-byte v of 0/1 becomes 27/28; they must agree. Without one, the bytes
+    are sent as given: a contract wallet's (ERC-1271) signature may end in 0 or 1 or be
+    longer. s is never changed. Not yet verified with a real Agentic Wallet.
+    Raises ValueError for a value the pool would refuse or that looks like a key.
+    """
+    body = sig[2:]
+    size = len(body) // 2
+    if size == 32:
+        raise ValueError("32 bytes is the shape of a private key, not a signature: never pass a key")
+    if recovery is None:
+        if size == 64:
+            raise ValueError("64 bytes needs --consent-sig-recovery (the wallet's signatureRecovery); "
+                             "without it this is also the shape of a seed")
+        return sig
+    v = 27 + recovery
+    if size == 64:
+        return "0x" + body + format(v, "02x")
+    if size == 65:
+        last = int(body[-2:], 16)
+        if last in (0, 1):
+            last += 27
+        if last != v:
+            raise ValueError(f"signature ends in v={last} but --consent-sig-recovery says {v}: they disagree")
+        return "0x" + body[:-2] + format(v, "02x")
+    raise ValueError(f"with --consent-sig-recovery the signature must be 64 or 65 bytes, got {size}")
 
 
 def _positive_int(value: str) -> int:
@@ -479,10 +534,15 @@ def cmd_credit_eligibility(a):
 
 def cmd_credit_line(a):
     """POST /agent/credit/line {agent_id, consent, consent_sig}: invite + transaction."""
+    try:
+        sig = normalize_consent_sig(a.consent_sig, a.consent_sig_recovery)
+    except ValueError as e:
+        print(f"error: --consent-sig: {e}", file=sys.stderr)
+        sys.exit(2)
     body = {
         "agent_id": a.agent_id,
         "consent": _load_consent(a.consent_file, a.agent_id),
-        "consent_sig": a.consent_sig,
+        "consent_sig": sig,
     }
     emit(call_credit(a.base, "POST", "/line", a.timeout, body=body))
 
@@ -545,7 +605,10 @@ def add_credit_parsers(sub, common):
     s.add_argument("--consent-file", dest="consent_file", required=True,
                    help="JSON file with the `consent` from credit-eligibility, unmodified ('-' = stdin)")
     s.add_argument("--consent-sig", dest="consent_sig", type=_hex_signature, required=True,
-                   help="owner's EIP-712 signature over the consent")
+                   help="owner's EIP-712 signature over the consent (0x optional)")
+    s.add_argument("--consent-sig-recovery", dest="consent_sig_recovery", type=_sig_recovery, default=None,
+                   help="the wallet's separate recovery value (baw: signatureRecovery, e.g. 01); "
+                        "required when the signature is 64 bytes")
     s.set_defaults(func=cmd_credit_line, min_timeout=CREDIT_SLOW_TIMEOUT)
 
     s = sub.add_parser("credit-borrow", parents=[common],
