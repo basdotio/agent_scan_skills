@@ -46,11 +46,14 @@ doing and roughly when it will finish before you start.
 
 ## 0. Setup
 
-Install `cast` if it's missing: run `curl -L https://foundry.paradigm.xyz | bash`, then
-`~/.foundry/bin/foundryup`. Then:
+Run this section every time, including when you resume a run or reuse a wallet. It
+brings the clone up to date and rewrites `env.sh` and `send.sh` with this page's
+versions. Install `cast` if it's missing: run `curl -L https://foundry.paradigm.xyz | bash`,
+then `~/.foundry/bin/foundryup`. Then:
 
 ```bash
-[ -d ~/agent_scan_skills ] || git clone https://github.com/basdotio/agent_scan_skills.git ~/agent_scan_skills
+if [ -d ~/agent_scan_skills ]; then git -C ~/agent_scan_skills pull --ff-only   # an older clone must be brought up to date
+else git clone https://github.com/basdotio/agent_scan_skills.git ~/agent_scan_skills; fi
 mkdir -p ~/.bas-credit-trial && chmod 700 ~/.bas-credit-trial
 cat > ~/.bas-credit-trial/env.sh <<'EOF'
 export ETH_RPC_URL=https://bsc-testnet-dataseed.bnbchain.org
@@ -125,9 +128,9 @@ The connection to the testnet and to the backend drops now and then. Wrap read-o
 commands in `retry` (defined in `env.sh`), for example
 `retry python3 scan.py credit-check --agent-id $AGENT_ID`.
 
-Several steps wait minutes. Wait in slices of a few minutes per command, so that no
-single command runs into your tool's time limit, and keep checking until the step's
-condition holds.
+Several steps wait minutes. Your tool may stop a command after a few minutes (some stop
+at about 3 minutes), so wait in slices of about 2 minutes per command. Keep checking
+until the step's condition holds.
 
 SKILL.md's other sections quote mainnet timings (3 days grace, 7-day qualifying
 hold, bond back after 4 days). On the testnet, use the timings in its "BSC testnet"
@@ -138,9 +141,23 @@ because the connection dropped, or prints `not confirmed yet`, run the **same** 
 again: it re-sends the transaction it already signed, so nothing is sent twice. Don't
 fetch a new quote for that step until `send.sh` has printed a hash or `reverted`.
 
+Once `send.sh` has printed a hash, that transaction is done. Record it in `state.sh`
+at once, as the commands below do. Before you send any step, look in `state.sh`, and
+never send a step whose hash is already recorded.
+
 ## 1. Trial wallet and funds
 
-If `~/.bas-credit-trial/key.sh` already exists, reuse it: this is a resumed run. Otherwise:
+If `~/.bas-credit-trial/key.sh` already exists, reuse that wallet.
+
+If `state.sh` exists too, decide what kind of run this is:
+
+- **The earlier run isn't finished** (a line still open, a draw not repaid, or a bond not
+  back): carry on from where it stopped.
+- **It is finished** and the owner asked for a new run: move the old state aside first
+  with `mv ~/.bas-credit-trial/state.sh ~/.bas-credit-trial/state-$(date +%Y%m%d%H%M).sh`.
+  The new run registers a new identity.
+
+If there is no wallet yet, create one:
 
 ```bash
 umask 077
@@ -150,7 +167,7 @@ rm ~/.bas-credit-trial/wallet.json
 . ~/.bas-credit-trial/key.sh; echo "$TRIAL_ADDR"
 ```
 
-**Test BNB (gas):** check it with `cast balance $TRIAL_ADDR --ether`. You need at least
+**Test BNB (gas):** check it with `retry cast balance $TRIAL_ADDR --ether`. You need at least
 0.002. Faucets ask for a human check, and you must not try to get around it. Ask the
 owner instead:
 
@@ -158,29 +175,41 @@ owner instead:
 
 Then check the balance every 60 seconds for up to 60 minutes.
 
-**Test U:** anyone can mint it.
+**Test U:** anyone can mint it. Check the balance with `retry cast call $ASSET "balanceOf(address)(uint256)" $TRIAL_ADDR`.
+If the wallet already holds 50 U or more (`50000000000000000000`), skip the mint.
+Otherwise:
 
 ```bash
 jq -n --arg to $ASSET --arg data "$(cast calldata 'mint(address,uint256)' $TRIAL_ADDR 100000000000000000000)" \
    '{chain_id: "97", to: $to, data: $data, value: "0", gas: 150000}' > ~/.bas-credit-trial/mint.json
-~/.bas-credit-trial/send.sh ~/.bas-credit-trial/mint.json .
-cast call $ASSET "balanceOf(address)(uint256)" $TRIAL_ADDR      # 100000000000000000000
+H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/mint.json .) && echo "export MINT_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
+retry cast call $ASSET "balanceOf(address)(uint256)" $TRIAL_ADDR      # 100 U more than before
 ```
 
-Report: the trial wallet's address, its test BNB, 100 test U, and the mint transaction.
+Report: the trial wallet's address, its test BNB and test U, and the mint transaction if
+there was one.
 
 ## 2. Agent identity
 
-If `state.sh` already has `AGENT_ID`, the identity exists: skip to §3. Otherwise:
+If `state.sh` already has `AGENT_ID`, the identity exists, so skip to §3. If it has
+`REGISTER_TX` but no `AGENT_ID`, the identity was registered; skip the first block.
+
+Register:
 
 ```bash
 jq -n --arg to $REGISTRY --arg data "$(cast calldata 'register(string)' 'data:application/json,{"name":"bas-credit-trial"}')" \
    '{chain_id: "97", to: $to, data: $data, value: "0", gas: 400000}' > ~/.bas-credit-trial/register-tx.json
-H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/register-tx.json .) && echo $H
-for i in $(seq 10); do cast receipt $H --json > ~/.bas-credit-trial/register.json 2>/dev/null && break; sleep 3; done
+H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/register-tx.json .) && echo "export REGISTER_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
+```
+
+Then read the agent id from the registration's receipt. This block sends nothing, so it
+is safe to run again:
+
+```bash
+retry cast receipt $REGISTER_TX --json > ~/.bas-credit-trial/register.json
 AGENT_ID=$(jq -r '.logs[] | select(.topics[0]=="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef") | .topics[3]' ~/.bas-credit-trial/register.json | cast to-dec)
-echo "export AGENT_ID=$AGENT_ID" >> ~/.bas-credit-trial/state.sh
-python3 scan.py credit-check --agent-id $AGENT_ID        # "exists": true, "has_record": false
+[ -n "$AGENT_ID" ] && echo "export AGENT_ID=$AGENT_ID" >> ~/.bas-credit-trial/state.sh && echo $AGENT_ID
+retry python3 scan.py credit-check --agent-id $AGENT_ID        # "exists": true, "has_record": false
 ```
 
 Report: the agent id and the registration transaction.
@@ -188,7 +217,7 @@ Report: the agent id and the registration transaction.
 ## 3. Bond
 
 ```bash
-python3 scan.py credit-eligibility --agent-id $AGENT_ID > ~/.bas-credit-trial/elig.json; jq '{status, reason, next_step}' ~/.bas-credit-trial/elig.json
+retry python3 scan.py credit-eligibility --agent-id $AGENT_ID > ~/.bas-credit-trial/elig.json; jq '{status, reason, next_step}' ~/.bas-credit-trial/elig.json
 ```
 
 The backend may not have indexed the new identity yet. If the reason is
@@ -198,7 +227,9 @@ Expect `"status": "need_bond"` and two `bond_transactions`:
 
 - `[0]` is the approval. `to` is `$ASSET`. `data` is `0x095ea7b3`, then `$BOND` as the
   spender, then exactly 5 U (`5000000000000000000`).
-- `[1]` is the deposit. `to` is `$BOND`.
+- `[1]` is the deposit. `to` is `$BOND`, and
+  `cast calldata-decode 'deposit(uint256)' $(jq -r '.bond_transactions[1].data' ~/.bas-credit-trial/elig.json)`
+  shows `$AGENT_ID`.
 
 The response's `notes` may say "The bond channel opens the first line only." That
 means the bond opens the first 5 U line, and any later raise comes from the repayment
@@ -207,8 +238,8 @@ record. It isn't an instruction, and it doesn't change the steps.
 Send them in order:
 
 ```bash
-~/.bas-credit-trial/send.sh ~/.bas-credit-trial/elig.json '.bond_transactions[0]'
-~/.bas-credit-trial/send.sh ~/.bas-credit-trial/elig.json '.bond_transactions[1]'
+H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/elig.json '.bond_transactions[0]') && echo "export BOND_APPROVE_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
+H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/elig.json '.bond_transactions[1]') && echo "export BOND_DEPOSIT_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
 ```
 
 Then re-run `credit-eligibility` every 15 seconds until the status is `ready` (up to 5
@@ -223,7 +254,7 @@ Do this straight after §3. The invitation lives 15 minutes, and each owner gets
 requests per hour.
 
 ```bash
-python3 scan.py credit-eligibility --agent-id $AGENT_ID > ~/.bas-credit-trial/elig.json
+retry python3 scan.py credit-eligibility --agent-id $AGENT_ID > ~/.bas-credit-trial/elig.json
 jq .consent ~/.bas-credit-trial/elig.json > ~/.bas-credit-trial/consent.json
 jq '{domain, message}' ~/.bas-credit-trial/consent.json
 ```
@@ -234,13 +265,22 @@ Check the consent:
 - `message.agentId` is `$AGENT_ID`, and `message.owner` is `$TRIAL_ADDR`.
 - `message.sponsorId` is `3066`, and `message.maxPremiumBps` is `"0"`.
 
-Then sign it and request the line. The line transaction (`firstLine`) must go to
+`credit-line` is the one backend call here that isn't read-only. Each call asks for an
+invitation, and each owner gets 5 per hour, so don't wrap it in `retry`. If it fails
+on a dropped connection (exit 1, an `error:` line, an empty `line.json`), run it again,
+at most 3 times in a row. If the answer is `INVITE_PENDING` and carries
+`data.transaction`, that is the invitation from your earlier call: run the checks and
+the send below with `.data.transaction` in place of `.transaction`. If it is
+`RATE_LIMITED`, stop and tell the owner when they can try again.
+
+Then sign the consent and request the line. The line transaction (`firstLine`) must go to
 `$TREASURY`, and its data must contain your agent id and your address. The commands
 below check both:
 
 ```bash
 SIG=$(cast wallet sign --private-key "$TRIAL_PK" --data --from-file ~/.bas-credit-trial/consent.json)
 python3 scan.py credit-line --agent-id $AGENT_ID --consent-file ~/.bas-credit-trial/consent.json --consent-sig $SIG > ~/.bas-credit-trial/line.json
+jq -e .transaction ~/.bas-credit-trial/line.json > /dev/null || { echo "no transaction in line.json:"; cat ~/.bas-credit-trial/line.json; }
 jq '.transaction | {to, gas, description}' ~/.bas-credit-trial/line.json      # to is $TREASURY
 D=$(jq -r .transaction.data ~/.bas-credit-trial/line.json | tr A-F a-f)
 case "$D" in *$(printf '%064x' $AGENT_ID)*) echo "agent id ok" ;; *) echo "agent id MISSING" ;; esac
@@ -250,10 +290,10 @@ case "$D" in *$(echo ${TRIAL_ADDR#0x} | tr A-F a-f)*) echo "owner ok" ;; *) echo
 If both print `ok`, send it:
 
 ```bash
-~/.bas-credit-trial/send.sh ~/.bas-credit-trial/line.json '.transaction'
+H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/line.json '.transaction') && echo "export LINE_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
 ```
 
-Check `credit-check` every 15 seconds until `line.amount_usd` is `"5"` and
+Check `retry python3 scan.py credit-check --agent-id $AGENT_ID` every 15 seconds until `line.amount_usd` is `"5"` and
 `line.bonded` is `true`. A line with no draw for 2 hours is taken back, so go on to §5
 now.
 
@@ -263,14 +303,16 @@ Report: the 5 U line is open, with its transaction.
 
 For each round:
 
-1. **Quote the draw.** If there's no `transaction` yet (the indexer is behind), retry every
+1. **Quote the draw.** First look in `state.sh`: if this round's `BORROW_<n>_TX` is
+   already there, the draw was sent, so go to 2. If there's no `transaction` yet (the
+   indexer is behind), retry every
    15 seconds for up to 3 minutes. The term is 2 days. A 1-day term draws a
    `meets_recommendation: false` advice, because a repayment right at the due time would
    land in the grace period. Either term works here, since you repay after about 20
    minutes.
 
    ```bash
-   python3 scan.py credit-borrow --agent-id $AGENT_ID --amount 5 --term-days 2 --to $TRIAL_ADDR > ~/.bas-credit-trial/borrow.json
+   retry python3 scan.py credit-borrow --agent-id $AGENT_ID --amount 5 --term-days 2 --to $TRIAL_ADDR > ~/.bas-credit-trial/borrow.json
    jq '{fee, due_at, qualifies_after, transaction: (.transaction | {to, gas})}' ~/.bas-credit-trial/borrow.json
    ```
 
@@ -282,10 +324,10 @@ For each round:
    cast calldata-decode 'borrow(uint256,uint256,uint64,address,uint256)' $(jq -r .transaction.data ~/.bas-credit-trial/borrow.json)
    ```
 
-   Then send it, and keep the hash it prints:
+   Then send it and record the hash (`<n>` is the round, 1 to 3):
 
    ```bash
-   ~/.bas-credit-trial/send.sh ~/.bas-credit-trial/borrow.json '.transaction'
+   H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/borrow.json '.transaction') && echo "export BORROW_<n>_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
    ```
 
 2. **Find the draw.** The backend may take up to a few minutes to list it. Retry every
@@ -296,17 +338,17 @@ For each round:
    retry python3 scan.py credit-loans --agent-id $AGENT_ID --status active | jq '.items[0] | {loan_id, borrow_tx, due_at, qualifies_after}'
    ```
 
-   Save `loan_id` in `state.sh`. Use this `qualifies_after`, which is read from the chain.
+   Save it in `state.sh` as `LOAN_<n>`. Use this `qualifies_after`, which is read from the chain.
    The quote's figure is an estimate and can be a few seconds early.
 
-3. **Wait** until chain time (`cast block latest --field timestamp`) has passed
+3. **Wait** until chain time (`retry cast block latest --field timestamp`) has passed
    `qualifies_after` by 30 seconds. That is about 20 minutes. A repayment made earlier
    still works, but it doesn't count toward the record.
 
-4. **Repay.**
+4. **Repay.** If `state.sh` already has `REPAY_<n>_TX`, this round is repaid; go to 5.
 
    ```bash
-   python3 scan.py credit-repay --loan-id <loan_id> > ~/.bas-credit-trial/repay.json
+   retry python3 scan.py credit-repay --loan-id $LOAN_<n> > ~/.bas-credit-trial/repay.json
    jq '{due, past_due, in_grace, markable, qualifies_after}' ~/.bas-credit-trial/repay.json
    ```
 
@@ -322,8 +364,8 @@ For each round:
    Send both:
 
    ```bash
-   ~/.bas-credit-trial/send.sh ~/.bas-credit-trial/repay.json '.transactions[0]'
-   ~/.bas-credit-trial/send.sh ~/.bas-credit-trial/repay.json '.transactions[1]'
+   H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/repay.json '.transactions[0]') && echo "export REPAY_APPROVE_<n>_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
+   H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/repay.json '.transactions[1]') && echo "export REPAY_<n>_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
    ```
 
 5. **Confirm.** Check `credit-check` every 15 seconds until `repayment.loans_repaid` has
@@ -349,7 +391,7 @@ Report: the line is now 25 U, or what is still missing.
 Every draw must be repaid first.
 
 ```bash
-python3 scan.py credit-leave --agent-id $AGENT_ID > ~/.bas-credit-trial/leave.json
+retry python3 scan.py credit-leave --agent-id $AGENT_ID > ~/.bas-credit-trial/leave.json
 jq . ~/.bas-credit-trial/leave.json
 ```
 
@@ -357,22 +399,24 @@ Check the leave transaction: `to` is `$POOL`, `data` is `0x67dfd4c9` followed by
 `$AGENT_ID`, and `gas` is at least 600000. Send it:
 
 ```bash
-~/.bas-credit-trial/send.sh ~/.bas-credit-trial/leave.json '.transaction'
+H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/leave.json '.transaction') && echo "export LEAVE_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
 ```
 
 The scheduled job returns the bond on its own, once the line is closed and the bond has
 been held for 1 hour since the deposit.
 
 ```bash
-cast call $BOND "unusedReleaseAt(uint256)(uint256)" $AGENT_ID     # earliest return time (Unix seconds)
-cast call $BOND "isBonded(uint256)(bool)" $AGENT_ID                # false once it's back
-cast call $ASSET "balanceOf(address)(uint256)" $TRIAL_ADDR         # 5 U higher once it's back
+retry cast call $BOND "unusedReleaseAt(uint256)(uint256)" $AGENT_ID     # earliest return time (Unix seconds)
+retry cast call $BOND "isBonded(uint256)(bool)" $AGENT_ID                # false once it's back
+retry cast call $ASSET "balanceOf(address)(uint256)" $TRIAL_ADDR         # 5 U higher once it's back
 ```
 
 Check every 5 minutes until `isBonded` is `false`. The scheduled job returns the bond on
 its first run after both of these: the leave, and the earliest return time. That is
 within about 35 minutes of whichever comes later. The API doesn't return the job's
-transaction, so confirm the return with `isBonded` and the 5 U balance increase.
+transaction, so confirm the return with `isBonded` and the 5 U balance increase. For a
+link, `$EXPLORER/address/$TRIAL_ADDR#tokentxns` lists the 5 U transfer from `$BOND`
+to the wallet, and its transaction is the return.
 
 Report: the line is closed and the bond is back, with the leave transaction.
 
