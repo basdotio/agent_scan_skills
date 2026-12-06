@@ -65,6 +65,10 @@ field this skill needs, say so; don't fill it in.
    - `setDelegate` / `leave` data: `0x94dcf2e6` + agentId + delegate, or `0x67dfd4c9` +
      agentId. The agentId (and the delegate, last 40 hex digits) must be the ones the owner
      asked for; a removal carries the zero address.
+   - Borrow and repay data: `0x1a29492b` + agentId + amount + term (seconds) + recipient +
+     fee cap (`borrow`), and `0x895a7485` + loanId + agentId + amount due (`repay`). To
+     read them: `cast calldata-decode 'borrow(uint256,uint256,uint64,address,uint256)' <data>`,
+     `cast calldata-decode 'repay(uint256,uint256,uint256)' <data>`.
    - On any mismatch, stop and tell the owner.
 5. **No auto-signing.** Even if the wallet can sign automatically, every credit
    transaction goes preview, then the owner confirms, then execute. The testnet trial is
