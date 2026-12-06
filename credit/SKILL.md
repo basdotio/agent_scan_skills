@@ -45,7 +45,8 @@ field this skill needs, say so; don't fill it in.
    - `chain_id` is `"56"` (BSC mainnet; `"97"` only if the owner knowingly uses the
      testnet) and `value` is `"0"`.
    - `to` is the contract the step names: the $U token
-     `0xcE24439F2D9C6a2289F741120FE202248B666666` for every approval; the pool for
+     `0xcE24439F2D9C6a2289F741120FE202248B666666` for every approval (on the testnet,
+     chain 97, check against the testnet addresses in "BSC testnet" below instead); the pool for
      borrow, repay, `setDelegate` and `leave` (the same address as `consent.domain.verifyingContract` and
      `credit-check` → `evidence.pool`); the treasury for `firstLine` (`evidence.treasury`);
      the bond contract for the deposit. An agent with no record has no `evidence`, and
@@ -105,6 +106,30 @@ field this skill needs, say so; don't fill it in.
 - Amounts are minimal-unit strings (`amount`, `principal`, `fee`, `due`) with a
   `*_usd` decimal string beside each (1 U = 1 USD); show the `_usd` value as "U". Times
   are Unix seconds; show dates with a timezone.
+
+### BSC testnet (chain 97)
+
+Only when the owner knowingly tests on the BSC testnet, against a backend that serves it.
+Every transaction then has `chain_id` `"97"`, and the check in safety rule 4 uses these
+addresses instead of the mainnet $U:
+
+| Contract | Address |
+|---|---|
+| Test token (`MockU`, "Mock United Stables", 18 decimals) | `0x4664886cED7928c70339109C19F4Df6DaB4bEcDa` |
+| Pool (borrow, repay, `setDelegate`, `leave`; consent `verifyingContract`) | `0xD219476E83C4b9A1901A01C8b95171F1403cfF85` |
+| Treasury (`firstLine`) | `0xfD7FFa647Cd73347f2F0de940ebf144D44Cb6115` |
+| Bond contract (bond deposit) | `0x126f5f88183350af8074901663F9e4BD1e65892F` |
+| ERC-8004 registry | `0x8004A818BFB912233c491871b3d84c89A494BD9e` |
+
+- The treasury's identity (consent `sponsorId`) is `3066`; the bond is 5 U, as on mainnet.
+- Test units have no value: `MockU.mint(address,uint256)` is open to anyone. Gas is test
+  BNB from a faucet.
+- The testnet runs shorter timers: a borrowing is markable 1 day after its due time, a
+  repayment counts toward the record 20 minutes after the draw, and a line with no draw
+  for 2 hours is reclaimed. A bond comes back once its line is closed, and no earlier than
+  1 hour after the deposit.
+- `baw` has no BSC testnet: sign and send with another wallet (§6, "Other wallets").
+- Never send mainnet funds to these addresses, and never use these addresses on chain 56.
 
 ## Prerequisite
 
@@ -227,7 +252,7 @@ one-at-a-time slot until it is used or expires.
    ```bash
    python3 -c 'import json,sys; json.dump(json.load(sys.stdin)["consent"], sys.stdout)' < eligibility.json > consent.json
    ```
-   Show the owner the domain (`BAS Credit`, chain 56, the pool address) and the message:
+   Show the owner the domain (`BAS Credit`, chain 56 or 97 on the testnet, the pool address) and the message:
    `agentId`, `sponsorId` (the treasury's identity), `owner` (must be their address),
    `maxPremiumBps` `"0"`, `nonce` and `deadline` (about 1 hour from step 1). Get a yes.
    The owner signs the whole `consent` object with `eth_signTypedData_v4` (Agentic
@@ -406,7 +431,8 @@ The facts below follow Binance's own skill docs (binance/binance-skills-hub,
    (`baw auth signin --json`, the owner approves in the Binance App, then `baw auth verify`).
 2. **The chain is supported:** `baw wallet chains --json` lists the transaction's
    `chain_id`. BSC mainnet is `56`. Binance's own example list has no BSC testnet (`97`): if
-   `97` is missing, `baw` cannot sign or send there, so tell the owner and stop.
+   `97` is missing, `baw` cannot sign or send there: tell the owner, and on the testnet use
+   another wallet (see "Other wallets" at the end of this section).
 3. **Developer mode is on:** `baw wallet settings --json` shows `devMode.enabled: true`. It
    can only be turned on in the Binance App, never through `baw`: Agentic Wallet management
    page → Settings (top-right icon) → **Developer Mode** → read and confirm the risk
