@@ -1,0 +1,320 @@
+# BAS Credit testnet trial (instructions for an agent)
+
+The owner gave you this page so you can run BAS Credit end to end on the **BSC testnet
+(chain 97)** and report back. Follow it from top to bottom. You need a terminal: `git`,
+`python3`, `jq`, `curl` and Foundry's `cast`.
+
+Everything here uses test units with no value. Before you start, read `credit/SKILL.md` in
+this repository. Its safety rules, its wording table and its "BSC testnet (chain 97)"
+section still apply, together with the trial rules below.
+
+## What the owner gets
+
+The bond path, run for real on the testnet, with a short report after each step and a
+final report:
+
+1. You create a fresh trial wallet. The owner gets it some test BNB, and you mint 100 test U.
+2. You register an ERC-8004 identity for the trial agent.
+3. You post a 5 U bond, sign the consent and open a 5 U credit line.
+4. Three rounds of draw 5 U, then repay. Each repayment counts toward the record.
+5. The line is raised to 25 U.
+6. You leave the line, and the bond comes back.
+
+**Time:** about 2 to 2.5 hours, mostly waiting on the testnet's timers. A quick run
+that skips rounds 2–3 and the raise takes about 1.5 hours, because the bond comes back no
+earlier than 1 hour after it is posted. Tell the owner which run you are
+doing and roughly when it will finish before you start.
+
+## Trial rules (testnet only)
+
+- **Scope:** chain 97, the five testnet contracts listed in SKILL.md, and a trial wallet
+  you create here. Nothing in this trial touches mainnet (chain 56) or real funds.
+- **Consent:** the owner asking you to run this trial is their yes for every transaction on
+  this page, on chain 97 only. You don't stop for a yes before each one. You still run
+  SKILL.md safety rule 4's checks on every transaction against the testnet addresses, and
+  you report each one after sending it. On any mismatch, or anything this page doesn't
+  list, stop and tell the owner.
+- **The trial key:** create a new key for this trial (§1). Keep it only in
+  `~/.bas-credit-trial/key.sh`, readable only by the owner's user. Never print it, and
+  never put it in chat, reports, logs or commits. Never use it on chain 56 or with real
+  funds, and never ask the owner for any key of their own.
+- **Never leave a draw unrepaid.** A draw that isn't repaid within 1 day after its due time
+  is marked not repaid on time. That is permanent: the trial wallet can never borrow
+  again. If you have to stop mid-run, repay first. If you can't, tell the owner the due
+  time.
+- **Mainnet:** none of these exceptions apply there. SKILL.md applies in full.
+
+## 0. Setup
+
+Install `cast` if it's missing: run `curl -L https://foundry.paradigm.xyz | bash`, then
+`~/.foundry/bin/foundryup`. Then:
+
+```bash
+[ -d ~/agent_scan_skills ] || git clone https://github.com/basdotio/agent_scan_skills.git ~/agent_scan_skills
+mkdir -p ~/.bas-credit-trial && chmod 700 ~/.bas-credit-trial
+cat > ~/.bas-credit-trial/env.sh <<'EOF'
+export ETH_RPC_URL=https://bsc-testnet-dataseed.bnbchain.org
+export ETH_GAS_PRICE=100000000            # 0.1 gwei; the testnet node rejects a 1 wei tip
+export ETH_PRIORITY_GAS_PRICE=100000000
+export FOUNDRY_DISABLE_NIGHTLY_WARNING=1
+export AGENT_SCAN_API_BASE=https://test.d3a8circuwtkjf.amplifyapp.com/agent/api
+export ASSET=0x4664886cED7928c70339109C19F4Df6DaB4bEcDa      # MockU, the test token
+export POOL=0xD219476E83C4b9A1901A01C8b95171F1403cfF85
+export TREASURY=0xfD7FFa647Cd73347f2F0de940ebf144D44Cb6115
+export BOND=0x126f5f88183350af8074901663F9e4BD1e65892F
+export REGISTRY=0x8004A818BFB912233c491871b3d84c89A494BD9e
+export WEB=https://test.d3a8circuwtkjf.amplifyapp.com
+export EXPLORER=https://testnet.bscscan.com
+EOF
+cat > ~/.bas-credit-trial/send.sh <<'EOF'
+#!/usr/bin/env bash
+# send.sh <file.json> <jq path>: send one unsigned transaction from the backend, after the
+# chain / value / target checks. Prints the transaction hash; exits non-zero otherwise.
+set -euo pipefail
+. ~/.bas-credit-trial/env.sh; . ~/.bas-credit-trial/key.sh
+tx=$(jq -c "$2" "$1")
+low() { tr 'A-F' 'a-f' <<<"$1"; }
+[ "$(jq -r .chain_id <<<"$tx")" = 97 ] || { echo "refused: chain_id is not 97" >&2; exit 1; }
+[ "$(jq -r .value <<<"$tx")" = 0 ] || { echo "refused: value is not 0" >&2; exit 1; }
+to=$(low "$(jq -r .to <<<"$tx")")
+case "$to" in "$(low $ASSET)"|"$(low $POOL)"|"$(low $TREASURY)"|"$(low $BOND)") ;;
+  *) echo "refused: $to is not a testnet credit contract" >&2; exit 1 ;; esac
+out=$(cast send "$to" "$(jq -r .data <<<"$tx")" --gas-limit "$(jq -r .gas <<<"$tx")" --private-key "$TRIAL_PK" --json)
+[ "$(jq -r .status <<<"$out")" = 0x1 ] || { echo "reverted: $(jq -r .transactionHash <<<"$out")" >&2; exit 1; }
+jq -r .transactionHash <<<"$out"
+EOF
+chmod 700 ~/.bas-credit-trial/send.sh
+```
+
+Every command below runs in `~/agent_scan_skills` and starts with
+`. ~/.bas-credit-trial/env.sh; . ~/.bas-credit-trial/key.sh; . ~/.bas-credit-trial/state.sh 2>/dev/null;`.
+Your tool may start a fresh shell for each command, so add that prefix every time. Keep
+the run's state (agent id, draw ids) in `~/.bas-credit-trial/state.sh`, so you can pick up
+where you left off.
+
+`send.sh` covers the chain, value and target checks. You still check the amounts,
+recipient and agent id in each transaction as SKILL.md rule 4 says, before you call it.
+Report every hash as `$EXPLORER/tx/<hash>`.
+
+## 1. Trial wallet and funds
+
+If `~/.bas-credit-trial/key.sh` already exists, reuse it: this is a resumed run. Otherwise:
+
+```bash
+umask 077
+cast wallet new --json > ~/.bas-credit-trial/wallet.json
+jq -r '.[0] | "export TRIAL_ADDR=\(.address)\nexport TRIAL_PK=\(.private_key)"' ~/.bas-credit-trial/wallet.json > ~/.bas-credit-trial/key.sh
+rm ~/.bas-credit-trial/wallet.json
+. ~/.bas-credit-trial/key.sh; echo "$TRIAL_ADDR"
+```
+
+**Test BNB (gas):** check it with `cast balance $TRIAL_ADDR --ether`. You need at least
+0.002. Faucets ask for a human check, and you must not try to get around it. Ask the
+owner instead:
+
+> Please send this address to the BAS team for test BNB: `<TRIAL_ADDR>`
+
+Then check the balance every 60 seconds for up to 60 minutes.
+
+**Test U:** anyone can mint it.
+
+```bash
+cast send $ASSET "mint(address,uint256)" $TRIAL_ADDR 100000000000000000000 --private-key "$TRIAL_PK" --json | jq -r '.transactionHash + " " + .status'
+cast call $ASSET "balanceOf(address)(uint256)" $TRIAL_ADDR      # 100000000000000000000
+```
+
+Report: the trial wallet's address, its test BNB, 100 test U, and the mint transaction.
+
+## 2. Agent identity
+
+```bash
+cast send $REGISTRY "register(string)" 'data:application/json,{"name":"bas-credit-trial"}' --private-key "$TRIAL_PK" --json > ~/.bas-credit-trial/register.json
+jq -r .status ~/.bas-credit-trial/register.json      # 0x1
+AGENT_ID=$(jq -r '.logs[] | select(.topics[0]=="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef") | .topics[3]' ~/.bas-credit-trial/register.json | cast to-dec)
+echo "export AGENT_ID=$AGENT_ID" >> ~/.bas-credit-trial/state.sh
+python3 scan.py credit-check --agent-id $AGENT_ID        # "exists": true, "has_record": false
+```
+
+Report: the agent id and the registration transaction.
+
+## 3. Bond
+
+```bash
+python3 scan.py credit-eligibility --agent-id $AGENT_ID > ~/.bas-credit-trial/elig.json; jq '{status, reason, next_step}' ~/.bas-credit-trial/elig.json
+```
+
+The backend may not have indexed the new identity yet. If the reason is
+`AGENT_NOT_FOUND`, retry every 15 seconds for up to 5 minutes.
+
+Expect `"status": "need_bond"` and two `bond_transactions`:
+
+- `[0]` is the approval. `to` is `$ASSET`. `data` is `0x095ea7b3`, then `$BOND` as the
+  spender, then exactly 5 U (`5000000000000000000`).
+- `[1]` is the deposit. `to` is `$BOND`.
+
+Send them in order:
+
+```bash
+~/.bas-credit-trial/send.sh ~/.bas-credit-trial/elig.json '.bond_transactions[0]'
+~/.bas-credit-trial/send.sh ~/.bas-credit-trial/elig.json '.bond_transactions[1]'
+```
+
+Then re-run `credit-eligibility` every 15 seconds until the status is `ready` (up to 5
+minutes). Any other status or reason: report its `reason` and `next_step` (SKILL.md §7)
+and stop.
+
+Report: the bond is posted, with both transactions.
+
+## 4. Consent and line
+
+Do this straight after §3. The invitation lives 15 minutes, and each owner gets 5
+requests per hour.
+
+```bash
+python3 scan.py credit-eligibility --agent-id $AGENT_ID > ~/.bas-credit-trial/elig.json
+jq .consent ~/.bas-credit-trial/elig.json > ~/.bas-credit-trial/consent.json
+jq '{domain, message}' ~/.bas-credit-trial/consent.json
+```
+
+Check the consent:
+
+- `domain.chainId` is 97, and `domain.verifyingContract` is `$POOL`.
+- `message.agentId` is `$AGENT_ID`, and `message.owner` is `$TRIAL_ADDR`.
+- `message.sponsorId` is `3066`, and `message.maxPremiumBps` is `"0"`.
+
+Then sign it and request the line:
+
+```bash
+SIG=$(cast wallet sign --private-key "$TRIAL_PK" --data --from-file ~/.bas-credit-trial/consent.json)
+python3 scan.py credit-line --agent-id $AGENT_ID --consent-file ~/.bas-credit-trial/consent.json --consent-sig $SIG > ~/.bas-credit-trial/line.json
+jq '.transaction | {to, gas, description}' ~/.bas-credit-trial/line.json      # to is $TREASURY
+~/.bas-credit-trial/send.sh ~/.bas-credit-trial/line.json '.transaction'
+```
+
+Check `credit-check` every 15 seconds until `line.amount_usd` is `"5"` and
+`line.bonded` is `true`. A line with no draw for 2 hours is taken back, so go on to §5
+now.
+
+Report: the 5 U line is open, with its transaction.
+
+## 5. Draw and repay (3 rounds; 1 round for the quick run)
+
+For each round:
+
+1. **Quote the draw.** If there's no `transaction` yet (the indexer is behind), retry every
+   15 seconds for up to 3 minutes.
+
+   ```bash
+   python3 scan.py credit-borrow --agent-id $AGENT_ID --amount 5 --term-days 1 --to $TRIAL_ADDR > ~/.bas-credit-trial/borrow.json
+   jq '{fee, due_at, qualifies_after, transaction: (.transaction | {to, gas})}' ~/.bas-credit-trial/borrow.json
+   ```
+
+   Check that `to` is `$POOL`, the amount is 5 U, the recipient is `$TRIAL_ADDR` and the
+   agent is `$AGENT_ID`. Then send it:
+
+   ```bash
+   ~/.bas-credit-trial/send.sh ~/.bas-credit-trial/borrow.json '.transaction'
+   ```
+
+2. **Find the draw.**
+
+   ```bash
+   python3 scan.py credit-loans --agent-id $AGENT_ID --status active | jq '.items[0] | {loan_id, due_at, qualifies_after}'
+   ```
+
+   Save `loan_id` in `state.sh`.
+
+3. **Wait** until chain time (`cast block latest --field timestamp`) has passed
+   `qualifies_after` by 30 seconds. That is about 20 minutes. A repayment made earlier
+   still works, but it doesn't count toward the record.
+
+4. **Repay.**
+
+   ```bash
+   python3 scan.py credit-repay --loan-id <loan_id> > ~/.bas-credit-trial/repay.json
+   jq '{due, past_due, in_grace, markable, qualifies_after}' ~/.bas-credit-trial/repay.json
+   ```
+
+   Check the two transactions. `[0]` is the approval: `to` is `$ASSET`, the spender is
+   `$POOL`, and the amount is exactly `due`. `[1]` is the repayment, and `to` is `$POOL`.
+   Send both:
+
+   ```bash
+   ~/.bas-credit-trial/send.sh ~/.bas-credit-trial/repay.json '.transactions[0]'
+   ~/.bas-credit-trial/send.sh ~/.bas-credit-trial/repay.json '.transactions[1]'
+   ```
+
+5. **Confirm.** Check `credit-check` every 15 seconds until `repayment.loans_repaid` has
+   gone up by one.
+
+Report after each round: draw *n*, its fee, borrowed and repaid on time, with three
+transactions, and the repayment record so far (for example "合格还款 2/3").
+
+## 6. Raise (full run)
+
+After three repayments that count, and once the line has been open for 1 hour, the
+backend's scheduled job raises the line to 25 U. The job runs at :04 and :34 past each
+hour, in UTC. Check `credit-check` every 5 minutes for up to 45 minutes until
+`line.amount_usd` is `"25"`, and show `raise_progress` meanwhile. If the line hasn't been
+raised by then, report `raise_progress` as it stands and go on to §7.
+
+Report: the line is now 25 U, or what is still missing.
+
+## 7. Leave and get the bond back
+
+Every draw must be repaid first.
+
+```bash
+python3 scan.py credit-leave --agent-id $AGENT_ID > ~/.bas-credit-trial/leave.json
+jq . ~/.bas-credit-trial/leave.json
+```
+
+Check the leave transaction: `to` is `$POOL`, `data` is `0x67dfd4c9` followed by
+`$AGENT_ID`, and `gas` is at least 600000. Send it:
+
+```bash
+~/.bas-credit-trial/send.sh ~/.bas-credit-trial/leave.json '.transaction'
+```
+
+The scheduled job returns the bond on its own, once the line is closed and the bond has
+been held for 1 hour since the deposit.
+
+```bash
+cast call $BOND "unusedReleaseAt(uint256)(uint256)" $AGENT_ID     # earliest return time (Unix seconds)
+cast call $BOND "isBonded(uint256)(bool)" $AGENT_ID                # false once it's back
+cast call $ASSET "balanceOf(address)(uint256)" $TRIAL_ADDR         # 5 U higher once it's back
+```
+
+Check every 5 minutes until `isBonded` is `false`. That happens within about 35 minutes
+of the earliest return time.
+
+Report: the line is closed and the bond is back, with the leave transaction.
+
+## 8. Final report
+
+Give the owner, in their language, using the SKILL.md wording table:
+
+- The trial wallet, the agent id, and roughly how long the run took.
+- A table of steps. Each row has the step, the result and its transaction links.
+- The final `credit-check`. It shows the repayment record: draws repaid, how many were on
+  time and how many count toward the record. It also shows that the line is closed.
+- Where to see it on the web:
+  - `$WEB/agents/<agent_uid>` (`agent_uid` comes from `credit-check`)
+  - `$WEB/commerce/addresses/$TRIAL_ADDR`
+  - `$WEB/credit`
+
+  If those pages answer 404, the credit pages aren't switched on in this environment yet,
+  and the API results above are the record.
+- Anything that didn't go as this page says, with the `reason` and `next_step` the
+  backend returned.
+
+## If something goes wrong
+
+- A rejection carries `reason` and `next_step`. Look them up in SKILL.md §7.
+- Right after a transaction, the backend can lag by a few seconds to a minute. Wait and
+  ask again before concluding anything.
+- If `cast` reports `gas tip cap 1`, `env.sh` wasn't loaded. Load it and retry.
+- If the trial wallet runs out of test BNB, ask the owner as in §1.
+- If you lose track, the state is in `~/.bas-credit-trial/`. `credit-check` and
+  `credit-loans --agent-id $AGENT_ID` show where the run stands. Repay any active draw
+  before you do anything else.
