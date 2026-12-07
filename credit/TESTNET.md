@@ -4,8 +4,8 @@ The owner gave you this page so you can run BAS Credit end to end on the **BSC t
 (chain 97)** and report back. Follow it from top to bottom. You need a terminal: `git`,
 `python3`, `jq`, `curl` and Foundry's `cast`.
 
-Everything here uses test units with no value. Before you start, read `credit/SKILL.md` in
-this repository. Its safety rules, its wording table and its "BSC testnet (chain 97)"
+Everything here uses test units with no value. Once §0 has brought the clone up to date,
+read `credit/SKILL.md` in this repository. Its safety rules, its wording table and its "BSC testnet (chain 97)"
 section still apply, together with the trial rules below.
 
 ## What the owner gets
@@ -149,13 +149,37 @@ never send a step whose hash is already recorded.
 
 If `~/.bas-credit-trial/key.sh` already exists, reuse that wallet.
 
-If `state.sh` exists too, decide what kind of run this is:
+If `state.sh` exists too, decide what kind of run this is. The earlier run is finished
+when all three of these hold for its `AGENT_ID`:
 
-- **The earlier run isn't finished** (a line still open, a draw not repaid, or a bond not
-  back): carry on from where it stopped.
+- `retry python3 scan.py credit-check --agent-id $AGENT_ID` shows `line` as `null`;
+- `repayment.active_loans` is `0`;
+- `retry cast call $BOND "isBonded(uint256)(bool)" $AGENT_ID` prints `false`.
+
+Then:
+
+- **The earlier run isn't finished:** carry on from where it stopped. If its `state.sh`
+  uses names this page doesn't (an older version of this page wrote it), don't rely on
+  it to tell what was sent. Check `credit-loans` and the chain before sending anything.
 - **It is finished** and the owner asked for a new run: move the old state aside first
   with `mv ~/.bas-credit-trial/state.sh ~/.bas-credit-trial/state-$(date +%Y%m%d%H%M).sh`.
   The new run registers a new identity.
+
+A wallet can hold lines for at most 3 different agents over its life (the backend
+answers `OWNER_LIFETIME_LIMIT` after that). Before a new run on a reused wallet, count the
+agents that have already had a line on this address:
+
+```bash
+retry python3 scan.py credit-check --address $TRIAL_ADDR | jq '[.agents[] | select(.has_record)] | length'
+```
+
+If it prints 3, set this wallet aside as well and create a new one below:
+
+```bash
+mv ~/.bas-credit-trial/key.sh ~/.bas-credit-trial/key-$(date +%Y%m%d%H%M).sh
+```
+
+A new wallet needs test BNB again.
 
 If there is no wallet yet, create one:
 
@@ -338,7 +362,8 @@ For each round:
    retry python3 scan.py credit-loans --agent-id $AGENT_ID --status active | jq '.items[0] | {loan_id, borrow_tx, due_at, qualifies_after}'
    ```
 
-   Save it in `state.sh` as `LOAN_<n>`. Use this `qualifies_after`, which is read from the chain.
+   Save it in `state.sh` as `LOAN_<n>`, and its `qualifies_after` as
+   `LOAN_<n>_QUALIFIES_AFTER`. Use this `qualifies_after`, which is read from the chain.
    The quote's figure is an estimate and can be a few seconds early.
 
 3. **Wait** until chain time (`retry cast block latest --field timestamp`) has passed
@@ -388,7 +413,12 @@ Report: the line is now 25 U, or what is still missing.
 
 ## 7. Leave and get the bond back
 
-Every draw must be repaid first.
+Every draw must be repaid first. Record the test U balance now, so that you can see the
+bond come back:
+
+```bash
+B=$(retry cast call $ASSET "balanceOf(address)(uint256)" $TRIAL_ADDR | cut -d' ' -f1) && echo "export U_BEFORE_LEAVE=$B" >> ~/.bas-credit-trial/state.sh && echo $B
+```
 
 ```bash
 retry python3 scan.py credit-leave --agent-id $AGENT_ID > ~/.bas-credit-trial/leave.json
@@ -433,10 +463,13 @@ Give the owner, in their language, using the SKILL.md wording table:
   - `$WEB/commerce/addresses/$TRIAL_ADDR`
   - `$WEB/credit`
 
-  If `$WEB/credit` answers 404, the credit pages aren't switched on in this environment
-  yet. The agent and address pages still load, but they show no BAS Credit line or
-  record. Their "Credit" tab is a health rating, not the line. Say so, and point to the
-  API results above as the record.
+  On the agent page, the "Credit" tab shows a health rating at the top (`NR` for a new
+  agent, which is normal). The BAS Credit part is the "Credit line" block below it: the
+  line, the repayment record and each draw with its transactions. Check the pages in a
+  browser, not with `curl`: they are rendered in the browser, and the raw HTML contains
+  a "404" template either way. If `$WEB/credit` itself answers HTTP 404, the credit pages
+  aren't switched on in this environment. Say so, and point to the API results above as
+  the record.
 - Anything that didn't go as this page says, with the `reason` and `next_step` the
   backend returned.
 
@@ -450,6 +483,8 @@ Give the owner, in their language, using the SKILL.md wording table:
   unconfirmed.
 - If `cast` reports `gas tip cap 1`, `env.sh` wasn't loaded. Load it and retry.
 - If the trial wallet runs out of test BNB, ask the owner as in §1.
+- `OWNER_LIFETIME_LIMIT`: this wallet has already held lines for 3 agents. Set it aside
+  and create a new one (§1).
 - If you lose track, the state is in `~/.bas-credit-trial/`. `credit-check` and
   `credit-loans --agent-id $AGENT_ID` show where the run stands. Repay any active draw
   before you do anything else.
