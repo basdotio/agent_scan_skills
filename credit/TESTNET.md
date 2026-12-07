@@ -56,6 +56,7 @@ if [ -d ~/agent_scan_skills ]; then git -C ~/agent_scan_skills pull --ff-only   
 else git clone https://github.com/basdotio/agent_scan_skills.git ~/agent_scan_skills; fi
 mkdir -p ~/.bas-credit-trial && chmod 700 ~/.bas-credit-trial
 cat > ~/.bas-credit-trial/env.sh <<'EOF'
+export PATH="$HOME/.foundry/bin:$PATH"      # where Foundry installs cast; new shells may not have it
 export ETH_RPC_URL=https://bsc-testnet-dataseed.bnbchain.org
 export ETH_GAS_PRICE=100000000            # 0.1 gwei; the testnet node rejects a 1 wei tip
 export ETH_PRIORITY_GAS_PRICE=100000000
@@ -147,7 +148,17 @@ never send a step whose hash is already recorded.
 
 ## 1. Trial wallet and funds
 
-If `~/.bas-credit-trial/key.sh` already exists, reuse that wallet.
+If `~/.bas-credit-trial/key.sh` already exists, check that it holds a complete wallet
+(this prints only `wallet ok`, never the key):
+
+```bash
+grep -qE '^export TRIAL_ADDR=0x[0-9a-fA-F]{40}$' ~/.bas-credit-trial/key.sh && grep -qE '^export TRIAL_PK=0x[0-9a-fA-F]{64}$' ~/.bas-credit-trial/key.sh && echo "wallet ok"
+```
+
+If it prints `wallet ok`, reuse that wallet. If not, an earlier attempt to create it failed.
+Set the file aside with
+`mv ~/.bas-credit-trial/key.sh ~/.bas-credit-trial/key-broken-$(date +%Y%m%d%H%M).sh`
+and create a new wallet below.
 
 If `state.sh` exists too, decide what kind of run this is. The earlier run is finished
 when all three of these hold for its `AGENT_ID`:
@@ -186,10 +197,15 @@ If there is no wallet yet, create one:
 ```bash
 umask 077
 cast wallet new --json > ~/.bas-credit-trial/wallet.json
-jq -r '.[0] | "export TRIAL_ADDR=\(.address)\nexport TRIAL_PK=\(.private_key)"' ~/.bas-credit-trial/wallet.json > ~/.bas-credit-trial/key.sh
+# older cast prints an array, newer cast wraps it as {"data": [...], ...}: read either
+jq -r '(if type=="array" then .[0] else .data[0] end) | "export TRIAL_ADDR=\(.address)\nexport TRIAL_PK=\(.private_key)"' ~/.bas-credit-trial/wallet.json > ~/.bas-credit-trial/key.sh
 rm ~/.bas-credit-trial/wallet.json
+grep -qE '^export TRIAL_ADDR=0x[0-9a-fA-F]{40}$' ~/.bas-credit-trial/key.sh && grep -qE '^export TRIAL_PK=0x[0-9a-fA-F]{64}$' ~/.bas-credit-trial/key.sh && echo "wallet ok"
 . ~/.bas-credit-trial/key.sh; echo "$TRIAL_ADDR"
 ```
+
+If the check doesn't print `wallet ok`, stop. Tell the owner what `cast wallet new --json`
+printed, leaving out the private key, and set the broken `key.sh` aside as above.
 
 **Test BNB (gas):** check it with `retry cast balance $TRIAL_ADDR --ether`. You need at least
 0.002. Faucets ask for a human check, and you must not try to get around it. Ask the
@@ -235,6 +251,10 @@ AGENT_ID=$(jq -r '.logs[] | select(.topics[0]=="0xddf252ad1be2c89b69c2b068fc378d
 [ -n "$AGENT_ID" ] && echo "export AGENT_ID=$AGENT_ID" >> ~/.bas-credit-trial/state.sh && echo $AGENT_ID
 retry python3 scan.py credit-check --agent-id $AGENT_ID        # "exists": true, "has_record": false
 ```
+
+`name` in `credit-check` is the `.ai` name of the owner's Binance Agent ID, not the
+identity's own name, so it is `null` on the testnet. The web pages show the identity's
+own name (`bas-credit-trial`).
 
 Report: the agent id and the registration transaction.
 
@@ -449,6 +469,15 @@ link, `$EXPLORER/address/$TRIAL_ADDR#tokentxns` lists the 5 U transfer from `$BO
 to the wallet, and its transaction is the return.
 
 Report: the line is closed and the bond is back, with the leave transaction.
+
+After leaving, `raise_progress` is `null`, because it only shows while a treasury line
+below 25 U is open. The agent's record stays on chain: its repayments, including those
+that count toward a raise, and the time it first got a line. If the same owner applies
+again for this agent, the earlier qualifying repayments still count toward the raise. On
+the testnet the new line goes through the bond channel again, with a new 5 U bond. On
+mainnet, the same owner, if never frozen and passing the no-bond checks, gets a
+`returning` line with no bond. It is 25 U at once if the agent's last line was 25 U and was
+never lowered, with a clean record; otherwise it is 5 U.
 
 ## 8. Final report
 

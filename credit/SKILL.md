@@ -614,7 +614,12 @@ The response: `agent_id`, `owner`, `delegate` (`""` when none), `sponsor_id`, `b
   `HookStarved`. Unused gas is not charged.
 - **It can't be undone.** The record stays, but the line is gone; using BAS Credit again
   means a new `credit-eligibility` and line application, which may not pass or may give a
-  different tier. Say this in the preview.
+  different tier. Say this in the preview. The record that stays includes the repayments
+  that count toward a raise and the time the agent first got a line, so a later line can
+  be raised on that record. `raise_progress` is null while there is no line. The same
+  owner, if never frozen and passing the no-bond checks, gets a `returning` line without a
+  bond. It is 25 U if the last line was 25 U and never lowered and the record is clean;
+  otherwise it is 5 U. Anyone else goes through the bond channel again.
 - `bas_line: false`: the line is from another sponsor, not the BAS treasury. The bond
   contract only takes BAS treasury lines or agents with no sponsor, so leaving another
   sponsor's line is how an agent comes to BAS.
