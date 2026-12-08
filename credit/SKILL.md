@@ -108,9 +108,13 @@ field this skill needs, say so; don't fill it in.
   and leave the line (§9). **Anyone** can repay.
 - Asset: $U (United Stables, 18 decimals) for the line, draws, fees and the bond. Gas is
   paid in BNB by whoever sends the transaction.
-- The backer is the BAS treasury. Lines are 5 U or 25 U, and the backend picks the
-  highest tier the agent qualifies for. If the owner holds a Binance Agent ID, the agent
-  can get a line without a bond; otherwise the line needs a 5 U bond.
+- The backer is the BAS treasury. Lines are 5 U or 25 U. The backend picks the tier in
+  a fixed order, not the highest one the agent could reach. An owner who fails the
+  no-bond checks (they include holding a Binance Agent ID) goes through the bond
+  channel: 5 U with a 5 U bond. An owner who passes them and comes back to the same
+  agent gets a `returning` line. Any other owner gets an Agent ID line, 25 U with a work
+  record or 5 U without, if their Agent ID hasn't been used for a line yet, and the bond
+  channel otherwise.
 - Each draw is 5–25 U for a term of 1–30 days. The fee is 1% per 30 days, pro-rated.
   Repaying early still costs the full fee. A draw is repaid in one go (no partial
   repayment). The quote's numbers are authoritative.
@@ -637,7 +641,9 @@ The response: `agent_id`, `owner`, `delegate` (`""` when none), `sponsor_id`, `b
   be raised on that record. `raise_progress` is null while there is no line. The same
   owner, if never frozen and passing the no-bond checks, gets a `returning` line without a
   bond. It is 25 U if the last line was 25 U and never lowered and the record is clean;
-  otherwise it is 5 U. Anyone else goes through the bond channel again.
+  otherwise it is 5 U. Any other owner (for example after the agent NFT changes hands)
+  applies as a first-time applicant: an Agent ID line if they pass the no-bond checks and
+  their Agent ID is still unused for a line, otherwise the bond channel.
 - `bas_line: false`: the line is from another sponsor, not the BAS treasury. The bond
   contract only takes BAS treasury lines or agents with no sponsor, so leaving another
   sponsor's line is how an agent comes to BAS.

@@ -227,7 +227,11 @@ printed, leaving out the private key, and set the broken `key.sh` aside as above
 0.002. Faucets ask for a human check, and you must not try to get around it. Ask the
 owner instead:
 
-> Please send this address to the BAS team for test BNB: `<TRIAL_ADDR>`
+> Please send at least 0.002 test BNB to this address: `<TRIAL_ADDR>`. Claim it from a
+> BSC testnet faucet, or send it from another testnet wallet. The BNB Chain faucet
+> (https://www.bnbchain.org/en/testnet-faucet) asks that the receiving address hold a
+> little mainnet BNB, which this new address doesn't: claim to your own wallet and send
+> it on.
 
 Then check the balance every 60 seconds for up to 60 minutes.
 
