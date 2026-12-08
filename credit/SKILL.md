@@ -194,7 +194,12 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
   `principal_out_usd`, `next_due_at` (earliest due time of the outstanding draws, else
   null), `past_due`.
 - `raise_progress`: only for a treasury line below 25 U, else null. `next_line_usd`,
-  `qualified_needed`, `days_needed`, `seconds_needed`, `blocked_by_late`.
+  `qualified_needed`, `days_needed`, `seconds_needed`, `blocked_by_late`,
+  `blocked_by_budget`, `budget_resets_at`. `blocked_by_budget` is `true` when the
+  network's raise budget for this period can't cover this raise: no line is raised
+  before `budget_resets_at` (Unix seconds, set only then), whatever the other fields say.
+  It is a network-wide limit, not about this agent; say so. `false` means the budget is
+  there; `null` (or missing, on an older backend) means unknown.
   `seconds_needed` is the same wait in seconds, rounded up (older backends may omit
   it). `days_needed` rounds up to whole days, so any wait under a day reads 1 (a 1-hour
   testnet seasoning too): when `seconds_needed` is under 86400, give the wait in hours,
@@ -253,7 +258,9 @@ one-at-a-time slot until it is used or expires.
    - `checks`: `[{id, status}]`, `status` `pass` | `fail` | `skipped` (an earlier check
      already decided). Ids are spec §7.2–7.3 (`C-*`, `N-*`, `A-*`, `W-*`). Only pass/fail
      comes back, no thresholds: don't guess why.
-   - `notes`: backend text, e.g. that a previous owner's bond is still held.
+   - `notes`: backend text, e.g. that a previous owner's bond is still held, or with
+     `need_bond` that the bond channel only opens a 5 U line (a raise comes from the
+     repayment record).
    - `consent`: complete EIP-712 typed data `{types, primaryType: "Consent", domain,
      message}`. `domain` is `{name: "BAS Credit", version: "1", chainId: 56,
      verifyingContract: <pool>}`; `message` is `{agentId, sponsorId, owner,
@@ -304,7 +311,9 @@ one-at-a-time slot until it is used or expires.
      it was issued to another owner or for another agent. Run
      `credit-check --agent-id <agentId>`.
 5. **Send it** with the owner's yes, before `invite.expiry` (15 minutes after issuing).
-   After that the invitation expires and you start again at step 1. The owner pays the
+   After that the invitation expires and you start again at step 1. With less than 2
+   minutes left, don't send: a transaction mined after the expiry reverts
+   (`InviteExpired`) and still costs gas. Wait for the expiry, then start again. The owner pays the
    gas. Anyone may submit this transaction with the same effect.
 6. **Confirm** with `credit-check --agent-id <agentId>` and read `line.amount_usd`.
 
@@ -427,7 +436,8 @@ pool is paused, nobody can mark, but due dates keep running and repaying still w
 
 **Line changes.**
 - The raise from 5 to 25 U is automatic (BAS keeper). It needs 3 qualified draws, enough
-  time since the agent first got a line, and no late repayment ever. Progress is in
+  time since the agent first got a line, and no late repayment ever. It also needs room
+  in the network's raise budget for the period (`blocked_by_budget`). Progress is in
   `credit-check` → `raise_progress`.
 - Idle: after 30 days with no draw or repayment, the line is reclaimed. The owner can
   reapply at any time.
