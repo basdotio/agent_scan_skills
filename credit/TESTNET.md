@@ -548,15 +548,21 @@ Give the owner, in their language, using the SKILL.md wording table:
 - The final `credit-check`. It shows the repayment record: draws repaid, how many were on
   time and how many count toward the record. It also shows that the line is closed.
 - Where to see it on the web:
-  - `$WEB/agents/<agent_uid>` (`agent_uid` comes from `credit-check`)
-  - `$WEB/commerce/addresses/$TRIAL_ADDR`
+  - `$WEB/agents/<agent_uid>#bas-credit` (`agent_uid` comes from `credit-check`)
+  - `$WEB/commerce/addresses/$TRIAL_ADDR#credit`
   - `$WEB/credit`
 
-  On the agent page, the "Credit" tab shows a health rating at the top (`NR` for a new
-  agent, which is normal). The BAS Credit part is the "Credit line" block below it: the
-  line, the repayment record and each draw with its transactions. Check the pages in a
-  browser, not with `curl`: they are rendered in the browser, and the raw HTML contains
-  a "404" template either way. The credit sections fill in a second or two after the
+  On the agent page, the "BAS Credit" block is at the top of the "Credit" tab: a band
+  with the line, the next repayment and the repay-by time (once the line is closed: draws
+  repaid on time, qualifying repayments and total repaid), then the open draws, the path
+  to 25 U and the deposit. "Draw history" and "Contracts and transactions" in its footer
+  open each draw and contract with its transactions. The health rating below it (`NR`
+  for a new agent, which is normal) covers reputation and commerce, not BAS Credit. On
+  the address page, the "BAS Credit" tab lists the wallet's agents one row each, under a
+  band with the amount owed and the repay-by time; `$WEB/credit` has the network totals,
+  this period's budgets and recent activity, where the trial's own transactions show up.
+  Check the pages in a browser, not with `curl`: they are rendered in the browser, and
+  the raw HTML contains a "404" template either way. The credit sections fill in a second or two after the
   page: before reading one, wait until it shows the record, or says there is none. If
   `$WEB/credit` itself answers HTTP 404, the credit pages aren't switched on in this
   environment. Say so, and point to the API results above as
