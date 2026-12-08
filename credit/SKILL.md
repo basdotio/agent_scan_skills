@@ -438,7 +438,8 @@ pool is paused, nobody can mark, but due dates keep running and repaying still w
 - The raise from 5 to 25 U is automatic (BAS keeper). It needs 3 qualified draws, enough
   time since the agent first got a line, and no late repayment ever. It also needs room
   in the network's raise budget for the period (`blocked_by_budget`). Progress is in
-  `credit-check` → `raise_progress`.
+  `credit-check` → `raise_progress`. The keeper runs about every 30 minutes, so a raise
+  (and a bond return) lands at its next run after the last condition is met, not at once.
 - Idle: after 30 days with no draw or repayment, the line is reclaimed. The owner can
   reapply at any time.
 - If the agent NFT is transferred, the old line closes. The new owner cannot borrow on

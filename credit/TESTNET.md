@@ -115,6 +115,22 @@ EOF
 chmod 700 ~/.bas-credit-trial/send.sh
 ```
 
+Then check the tools and both connections:
+
+```bash
+cd ~/agent_scan_skills && . ~/.bas-credit-trial/env.sh
+cast --version | head -1
+[ "$(retry cast chain-id)" = 97 ] && echo "rpc ok" || echo "rpc NOT ok"
+retry python3 scan.py credit-check --agent-id 3066 > /dev/null && echo "backend ok" || echo "backend NOT ok"
+```
+
+`cast` versions differ in their `--json` output: newer ones (1.10) wrap it in `data`,
+older ones (1.6) don't. The commands on this page read both. If `rpc` or `backend` isn't
+`ok`, wait a minute and run the block again. If it still fails, this terminal may reach
+the internet only through a proxy: export `HTTPS_PROXY` (and `HTTP_PROXY`) as the owner's
+other tools do, since `cast` and `scan.py` both use it. If that doesn't help either, tell
+the owner and stop.
+
 Every command below runs in `~/agent_scan_skills` and starts with
 `. ~/.bas-credit-trial/env.sh; . ~/.bas-credit-trial/key.sh; . ~/.bas-credit-trial/state.sh 2>/dev/null;`.
 Your tool may start a fresh shell for each command, so add that prefix every time. Keep
@@ -247,7 +263,7 @@ is safe to run again:
 
 ```bash
 retry cast receipt $REGISTER_TX --json > ~/.bas-credit-trial/register.json
-AGENT_ID=$(jq -r '.logs[] | select(.topics[0]=="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef") | .topics[3]' ~/.bas-credit-trial/register.json | cast to-dec)
+AGENT_ID=$(jq -r '(.data? // .) | (if type == "array" then .[0] else . end) | .logs[] | select(.topics[0]=="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef") | .topics[3]' ~/.bas-credit-trial/register.json | cast to-dec)
 [ -n "$AGENT_ID" ] && echo "export AGENT_ID=$AGENT_ID" >> ~/.bas-credit-trial/state.sh && echo $AGENT_ID
 retry python3 scan.py credit-check --agent-id $AGENT_ID        # "exists": true, "has_record": false
 ```
@@ -439,9 +455,9 @@ transactions, and the repayment record so far (for example "合格还款 2/3").
 
 After three repayments that count, and once the line has been open for 1 hour, the
 backend's scheduled job raises the line to 25 U, if this period's raise budget can cover
-it. The job runs at :04 and :34 past each hour, in UTC. Check `credit-check` every 5
-minutes for up to 45 minutes until `line.amount_usd` is `"25"`, and show
-`raise_progress` meanwhile.
+it. The job starts at :04 and :34 past each hour, in UTC, and its transactions land a few
+minutes later. Check `credit-check` every 5 minutes for up to 45 minutes until
+`line.amount_usd` is `"25"`, and show `raise_progress` meanwhile.
 
 - `qualified_needed` and `seconds_needed` at 0 with `blocked_by_late` false don't
   guarantee a raise. If `raise_progress.blocked_by_budget` is `true`, the network's raise
@@ -549,6 +565,8 @@ Give the owner, in their language, using the SKILL.md wording table:
 - A rejection carries `reason` and `next_step`. Look them up in SKILL.md §7.
 - Right after a transaction, the backend can lag by a few seconds to a few minutes. Wait
   and ask again before concluding anything.
+- Every call fails while other tools reach the internet: this terminal may need a proxy
+  (§0's connection check).
 - A dropped connection: wrap read-only commands in `retry`. For a transaction, run the
   same `send.sh` command again. It never signs a second one while the first is
   unconfirmed.
