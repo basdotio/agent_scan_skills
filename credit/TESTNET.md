@@ -461,14 +461,22 @@ retry cast call $BOND "isBonded(uint256)(bool)" $AGENT_ID                # false
 retry cast call $ASSET "balanceOf(address)(uint256)" $TRIAL_ADDR         # 5 U higher once it's back
 ```
 
-Check every 5 minutes until `isBonded` is `false`. The scheduled job returns the bond on
-its first run after both of these: the leave, and the earliest return time. That is
-within about 35 minutes of whichever comes later. The API doesn't return the job's
-transaction, so confirm the return with `isBonded` and the 5 U balance increase. For a
-link, `$EXPLORER/address/$TRIAL_ADDR#tokentxns` lists the 5 U transfer from `$BOND`
-to the wallet, and its transaction is the return.
+`credit-check` shows the same through `bond`: `status` is `active` with
+`releasable_after` while the bond is held, and `released` with `closed_at` and `close_tx`
+(the return transaction) once it is back:
 
-Report: the line is closed and the bond is back, with the leave transaction.
+```bash
+retry python3 scan.py credit-check --agent-id $AGENT_ID | jq '.bond'
+```
+
+Check every 5 minutes until `bond.status` is `released` (or `isBonded` is `false`). The
+scheduled job returns the bond on its first run after both of these: the leave, and the
+earliest return time. That is within about 35 minutes of whichever comes later. Report
+the return as `$EXPLORER/tx/<close_tx>`, and confirm it with the 5 U balance increase. If
+the backend doesn't send `bond` (an older backend), `$EXPLORER/address/$TRIAL_ADDR#tokentxns`
+lists the 5 U transfer from `$BOND` to the wallet, and its transaction is the return.
+
+Report: the line is closed and the bond is back, with the leave and return transactions.
 
 After leaving, `raise_progress` is `null`, because it only shows while a treasury line
 below 25 U is open. The agent's record stays on chain: its repayments, including those
