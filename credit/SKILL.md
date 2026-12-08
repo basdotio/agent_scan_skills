@@ -199,6 +199,13 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
   it). `days_needed` rounds up to whole days, so any wait under a day reads 1 (a 1-hour
   testnet seasoning too): when `seconds_needed` is under 86400, give the wait in hours,
   or in minutes under an hour, rounded up; otherwise use `days_needed`.
+- `bond` (null when the agent never posted a deposit): its latest deposit. `status`
+  `active` (held, 押金在押), `released` (returned, 已退回) or `slashed` (kept after a draw
+  was not repaid on time, 已没收); `depositor` (it goes back here, not necessarily to the
+  owner), `amount`, `amount_usd`, `bonded_at`, `deposit_tx`; `releasable_after` (held
+  only: the earliest time it can come back; the keeper returns it after that once the
+  line is closed and no draw is open; null when unknown); `closed_at` and `close_tx`
+  (returned or kept: when, and the transaction). Older backends don't send it.
 - `defaulted: true`: this agent was marked 未按期归还, permanently, and `default` is
   `{at, amount, amount_usd, tx}` (date, amount, transaction).
 - `owner_defaulted: true`: the owner address has a 未按期归还 mark, possibly from another
