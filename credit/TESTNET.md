@@ -115,6 +115,22 @@ EOF
 chmod 700 ~/.bas-credit-trial/send.sh
 ```
 
+Then check the tools and both connections:
+
+```bash
+cd ~/agent_scan_skills && . ~/.bas-credit-trial/env.sh
+cast --version | head -1
+[ "$(retry cast chain-id)" = 97 ] && echo "rpc ok" || echo "rpc NOT ok"
+retry python3 scan.py credit-check --agent-id 3066 > /dev/null && echo "backend ok" || echo "backend NOT ok"
+```
+
+`cast` versions differ in their `--json` output: newer ones (1.10) wrap it in `data`,
+older ones (1.6) don't. The commands on this page read both. If `rpc` or `backend` isn't
+`ok`, wait a minute and run the block again. If it still fails, this terminal may reach
+the internet only through a proxy: export `HTTPS_PROXY` (and `HTTP_PROXY`) as the owner's
+other tools do, since `cast` and `scan.py` both use it. If that doesn't help either, tell
+the owner and stop.
+
 Every command below runs in `~/agent_scan_skills` and starts with
 `. ~/.bas-credit-trial/env.sh; . ~/.bas-credit-trial/key.sh; . ~/.bas-credit-trial/state.sh 2>/dev/null;`.
 Your tool may start a fresh shell for each command, so add that prefix every time. Keep
@@ -247,7 +263,7 @@ is safe to run again:
 
 ```bash
 retry cast receipt $REGISTER_TX --json > ~/.bas-credit-trial/register.json
-AGENT_ID=$(jq -r '.logs[] | select(.topics[0]=="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef") | .topics[3]' ~/.bas-credit-trial/register.json | cast to-dec)
+AGENT_ID=$(jq -r '(.data? // .) | (if type == "array" then .[0] else . end) | .logs[] | select(.topics[0]=="0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef") | .topics[3]' ~/.bas-credit-trial/register.json | cast to-dec)
 [ -n "$AGENT_ID" ] && echo "export AGENT_ID=$AGENT_ID" >> ~/.bas-credit-trial/state.sh && echo $AGENT_ID
 retry python3 scan.py credit-check --agent-id $AGENT_ID        # "exists": true, "has_record": false
 ```
@@ -275,9 +291,11 @@ Expect `"status": "need_bond"` and two `bond_transactions`:
   `cast calldata-decode 'deposit(uint256)' $(jq -r '.bond_transactions[1].data' ~/.bas-credit-trial/elig.json)`
   shows `$AGENT_ID`.
 
-The response's `notes` may say "The bond channel opens the first line only." That
-means the bond opens the first 5 U line, and any later raise comes from the repayment
-record. It isn't an instruction, and it doesn't change the steps.
+The response's `notes` says "The bond channel only opens a 5 U line; a raise to 25 U
+comes from the repayment record." (an older backend words it "The bond channel opens the
+first line only."). It comes with every `need_bond` answer, also when the same agent
+applies again after leaving, and the bond channel does open that line. It isn't an
+instruction, and it doesn't change the steps.
 
 Send them in order:
 
@@ -294,8 +312,8 @@ Report: the bond is posted, with both transactions.
 
 ## 4. Consent and line
 
-Do this straight after §3. The invitation lives 15 minutes, and each owner gets 5
-requests per hour.
+Do this straight after §3. `credit-line` issues the invitation, and it lives 15 minutes
+from that answer (`invite.expiry`). Each owner gets 5 requests per hour.
 
 ```bash
 retry python3 scan.py credit-eligibility --agent-id $AGENT_ID > ~/.bas-credit-trial/elig.json
@@ -314,24 +332,36 @@ invitation, and each owner gets 5 per hour, so don't wrap it in `retry`. If it f
 on a dropped connection (exit 1, an `error:` line, an empty `line.json`), run it again,
 at most 3 times in a row. If the answer is `INVITE_PENDING` and carries
 `data.transaction`, that is the invitation from your earlier call: run the checks and
-the send below with `.data.transaction` in place of `.transaction`. If it is
+the send below with `.data.transaction` and `.data.invite` in place of `.transaction`
+and `.invite`. If it is
 `RATE_LIMITED`, stop and tell the owner when they can try again.
 
 Then sign the consent and request the line. The line transaction (`firstLine`) must go to
-`$TREASURY`, and its data must contain your agent id and your address. The commands
-below check both:
+`$TREASURY`, its data must contain your agent id and your address, and the invitation
+must have at least 2 minutes left. The commands below check all three:
 
 ```bash
 SIG=$(cast wallet sign --private-key "$TRIAL_PK" --data --from-file ~/.bas-credit-trial/consent.json)
 python3 scan.py credit-line --agent-id $AGENT_ID --consent-file ~/.bas-credit-trial/consent.json --consent-sig $SIG > ~/.bas-credit-trial/line.json
-jq -e .transaction ~/.bas-credit-trial/line.json > /dev/null || { echo "no transaction in line.json:"; cat ~/.bas-credit-trial/line.json; }
+[ -s ~/.bas-credit-trial/line.json ] && jq -e .transaction ~/.bas-credit-trial/line.json > /dev/null || { echo "no transaction in line.json:"; cat ~/.bas-credit-trial/line.json; }
 jq '.transaction | {to, gas, description}' ~/.bas-credit-trial/line.json      # to is $TREASURY
 D=$(jq -r .transaction.data ~/.bas-credit-trial/line.json | tr A-F a-f)
 case "$D" in *$(printf '%064x' $AGENT_ID)*) echo "agent id ok" ;; *) echo "agent id MISSING" ;; esac
 case "$D" in *$(echo ${TRIAL_ADDR#0x} | tr A-F a-f)*) echo "owner ok" ;; *) echo "owner MISSING" ;; esac
+EXP=$(jq -r '.invite.expiry // empty' ~/.bas-credit-trial/line.json); NOW=$(retry cast block latest --field timestamp)
+[ -n "$EXP" ] && [ -n "$NOW" ] && [ $((EXP - NOW)) -ge 120 ] && echo "invite ok, $((EXP - NOW)) s left" || echo "invite TOO SOON or missing"
 ```
 
-If both print `ok`, send it:
+`jq -e` exits 0 on an empty file, hence the `-s` test: an empty `line.json` is a failed
+call, handled as above.
+
+If the invitation has less than 2 minutes left, don't send it. A transaction mined after
+the expiry reverts with `InviteExpired` and still costs gas. Wait until the expiry has
+passed, then start §4 again from the top (a fresh `credit-eligibility` and consent);
+that uses one more of the 5 hourly requests. Do the same if `send.sh` prints `reverted`
+for this transaction.
+
+If all three print `ok`, send it:
 
 ```bash
 H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/line.json '.transaction') && echo "export LINE_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
@@ -379,12 +409,14 @@ For each round:
    right `loan_id`.
 
    ```bash
-   retry python3 scan.py credit-loans --agent-id $AGENT_ID --status active | jq '.items[0] | {loan_id, borrow_tx, due_at, qualifies_after}'
+   retry python3 scan.py credit-loans --agent-id $AGENT_ID --status active | jq '.items[0] | {loan_id, borrow_tx, due_at, defaultable_at, qualifies_after}'
    ```
 
-   Save it in `state.sh` as `LOAN_<n>`, and its `qualifies_after` as
-   `LOAN_<n>_QUALIFIES_AFTER`. Use this `qualifies_after`, which is read from the chain.
-   The quote's figure is an estimate and can be a few seconds early.
+   Save it in `state.sh` as `LOAN_<n>`, its `qualifies_after` as
+   `LOAN_<n>_QUALIFIES_AFTER`, and its `due_at` and `defaultable_at` as `LOAN_<n>_DUE_AT`
+   and `LOAN_<n>_DEFAULTABLE_AT`. Use this `qualifies_after`, which is read from the
+   chain. The quote's figure is an estimate and can be a few seconds early. The two other
+   times say by when the draw must be repaid if the run stops before step 4.
 
 3. **Wait** until chain time (`retry cast block latest --field timestamp`) has passed
    `qualifies_after` by 30 seconds. That is about 20 minutes. A repayment made earlier
@@ -422,10 +454,23 @@ transactions, and the repayment record so far (for example "合格还款 2/3").
 ## 6. Raise (full run)
 
 After three repayments that count, and once the line has been open for 1 hour, the
-backend's scheduled job raises the line to 25 U. The job runs at :04 and :34 past each
-hour, in UTC. Check `credit-check` every 5 minutes for up to 45 minutes until
-`line.amount_usd` is `"25"`, and show `raise_progress` meanwhile. If the line hasn't been
-raised by then, report `raise_progress` as it stands and go on to §7. The scheduled job
+backend's scheduled job raises the line to 25 U, if this period's raise budget can cover
+it. The job starts at :04 and :34 past each hour, in UTC, and its transactions land a few
+minutes later. Check `credit-check` every 5 minutes for up to 45 minutes until
+`line.amount_usd` is `"25"`, and show `raise_progress` meanwhile.
+
+- `qualified_needed` and `seconds_needed` at 0 with `blocked_by_late` false don't
+  guarantee a raise. If `raise_progress.blocked_by_budget` is `true`, the network's raise
+  budget for this period is used up, and no line is raised before `budget_resets_at`.
+  That is a network-wide limit, not about this agent. Report it with that time (in the
+  owner's time zone) and go on to §7 now. `null` means the backend couldn't tell, and an
+  older backend doesn't send the field: wait as above.
+- Don't wait longer than 45 minutes. A line with no draw open is taken back 2 hours after
+  the latest of its opening or raise, its last draw and its last repayment. After that
+  there is no line to leave in §7.
+
+If the line hasn't been raised within the 45 minutes, report `raise_progress` as it
+stands and go on to §7. The scheduled job
 sends the raise itself. Its transaction is `evidence.last_tx` in `credit-check` right
 after the raise.
 
@@ -451,6 +496,9 @@ Check the leave transaction: `to` is `$POOL`, `data` is `0x67dfd4c9` followed by
 ```bash
 H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/leave.json '.transaction') && echo "export LEAVE_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
 ```
+
+Right after the leave, `credit-check` can still show the line for a few seconds. Check it
+every 15 seconds until `line` is `null` before you report the line closed.
 
 The scheduled job returns the bond on its own, once the line is closed and the bond has
 been held for 1 hour since the deposit.
@@ -504,8 +552,10 @@ Give the owner, in their language, using the SKILL.md wording table:
   agent, which is normal). The BAS Credit part is the "Credit line" block below it: the
   line, the repayment record and each draw with its transactions. Check the pages in a
   browser, not with `curl`: they are rendered in the browser, and the raw HTML contains
-  a "404" template either way. If `$WEB/credit` itself answers HTTP 404, the credit pages
-  aren't switched on in this environment. Say so, and point to the API results above as
+  a "404" template either way. The credit sections fill in a second or two after the
+  page: before reading one, wait until it shows the record, or says there is none. If
+  `$WEB/credit` itself answers HTTP 404, the credit pages aren't switched on in this
+  environment. Say so, and point to the API results above as
   the record.
 - Anything that didn't go as this page says, with the `reason` and `next_step` the
   backend returned.
@@ -515,6 +565,8 @@ Give the owner, in their language, using the SKILL.md wording table:
 - A rejection carries `reason` and `next_step`. Look them up in SKILL.md §7.
 - Right after a transaction, the backend can lag by a few seconds to a few minutes. Wait
   and ask again before concluding anything.
+- Every call fails while other tools reach the internet: this terminal may need a proxy
+  (§0's connection check).
 - A dropped connection: wrap read-only commands in `retry`. For a transaction, run the
   same `send.sh` command again. It never signs a second one while the first is
   unconfirmed.
