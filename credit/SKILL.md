@@ -253,7 +253,7 @@ one-at-a-time slot until it is used or expires.
      `notes`, `consent` and `bond_transactions`.
 
    A rejection exits 3 with `status: rejected`, `reason`, `next_step`, `checks`, `notes`,
-   and `retry_at` (next period start) for `EPOCH_FULL` / `TRUST_FULL`. It has no `consent`
+   and `retry_at` (next period start) for `EPOCH_FULL` / `TRUST_FULL` / `LINE_OPENED_THIS_EPOCH`. It has no `consent`
    and `tier` is null. See §7.
 
    Fields:
@@ -439,13 +439,18 @@ If a repayment and a mark land in the same block, whichever comes first wins. Wh
 pool is paused, nobody can mark, but due dates keep running and repaying still works.
 
 **Line changes.**
-- The raise from 5 to 25 U is automatic (BAS keeper). It needs 3 qualified draws, enough
-  time since the agent first got a line, and no late repayment ever. It also needs room
+- The raise from 5 to 25 U is automatic (BAS keeper). It counts only the current owner's
+  own draws on the line: 3 qualified draws, enough time since this owner first got a line
+  for the agent, and no late repayment by this owner. A new owner of the NFT starts from zero. It also needs room
   in the network's raise budget for the period (`blocked_by_budget`). Progress is in
   `credit-check` → `raise_progress`. The keeper runs about every 30 minutes, so a raise
   (and a bond return) lands at its next run after the last condition is met, not at once.
 - Idle: after 30 days with no draw or repayment, the line is reclaimed. The owner can
   reapply at any time.
+- A line for the same agent and owner opens at most once per budget period (7 days).
+  Applying again in the period the line was opened in is answered with
+  `LINE_OPENED_THIS_EPOCH` and `retry_at` (the next period's start). A line opened in an
+  earlier period can be left and reopened right away.
 - If the agent NFT is transferred, the old line closes. The new owner cannot borrow on
   it (`OWNER_CHANGED`), and must apply with their own Agent ID or a bond.
 - The repayment record and first-line date survive leaving and reapplying.
@@ -542,6 +547,7 @@ Every rejection has `reason` and `next_step`.
 | `ALREADY_LINED` | `use_existing_line` | This agent already has a line; see `credit-check` |
 | `OWNER_HAS_LINE` | `one_line_per_owner` | This owner already has a line or an unused invitation; one at a time |
 | `OWNER_LIFETIME_LIMIT` | `not_available` | This owner has reached the number of agents that can get a line |
+| `LINE_OPENED_THIS_EPOCH` | `retry_at` | This owner already opened a line for this agent in the current budget period; it can apply for this agent again from `retry_at` (the next period) |
 | `BLOCKED` | `not_available` | Not available for this agent (no details) |
 | `POOL_PAUSED` | `retry_later` | The pool is paused; try later |
 | `TREASURY_FULL` | `retry_later` | Temporarily unavailable; try later |
@@ -636,7 +642,8 @@ The response: `agent_id`, `owner`, `delegate` (`""` when none), `sponsor_id`, `b
   `HookStarved`. Unused gas is not charged.
 - **It can't be undone.** The record stays, but the line is gone; using BAS Credit again
   means a new `credit-eligibility` and line application, which may not pass or may give a
-  different tier. Say this in the preview. The record that stays includes the repayments
+  different tier; if this line was opened in the current budget period, a new line for
+  this agent has to wait for the next period (`LINE_OPENED_THIS_EPOCH` with `retry_at`). Say this in the preview. The record that stays includes the repayments
   that count toward a raise and the time the agent first got a line, so a later line can
   be raised on that record. `raise_progress` is null while there is no line. The same
   owner, if never frozen and passing the no-bond checks, gets a `returning` line without a

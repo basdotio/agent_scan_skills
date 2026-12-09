@@ -297,9 +297,8 @@ Expect `"status": "need_bond"` and two `bond_transactions`:
 
 The response's `notes` says "The bond channel only opens a 5 U line; a raise to 25 U
 comes from the repayment record." (an older backend words it "The bond channel opens the
-first line only."). It comes with every `need_bond` answer, also when the same agent
-applies again after leaving, and the bond channel does open that line. It isn't an
-instruction, and it doesn't change the steps.
+first line only."). It comes with every `need_bond` answer. It isn't an instruction, and
+it doesn't change the steps.
 
 Send them in order:
 
@@ -533,7 +532,10 @@ Report: the line is closed and the bond is back, with the leave and return trans
 After leaving, `raise_progress` is `null`, because it only shows while a treasury line
 below 25 U is open. The agent's record stays on chain: its repayments, including those
 that count toward a raise, and the time it first got a line. If the same owner applies
-again for this agent, the earlier qualifying repayments still count toward the raise. On
+again for this agent in the same budget period (7 days) the line was opened in (in this
+trial it almost always is), `credit-eligibility` answers `LINE_OPENED_THIS_EPOCH` with
+`retry_at`, the next period's start. Once a line goes through, the owner's own earlier
+qualifying repayments still count toward the raise. On
 the testnet the new line goes through the bond channel again, with a new 5 U bond. On
 mainnet, the same owner, if never frozen and passing the no-bond checks, gets a
 `returning` line with no bond. It is 25 U at once if the agent's last line was 25 U and was
