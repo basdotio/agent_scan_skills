@@ -115,11 +115,6 @@ field this skill needs, say so; don't fill it in.
   agent gets a `returning` line. Any other owner gets an Agent ID line, 25 U with a work
   record or 5 U without, if their Agent ID hasn't been used for a line yet, and the bond
   channel otherwise.
-- No-bond allowlist: while BAS keeps it on (the default), only owners BAS invited get lines
-  without a bond. An invited owner skips the no-bond checks and gets a 5 U `allowlist` line
-  (or a `returning` one); every other owner gets the bond channel, and `notes` says so.
-  `checks` shows it as `AL-1` (`pass` / `fail`; `skipped` while the allowlist is off). The
-  list is not public: don't guess or promise who is on it.
 - Each draw is 5–25 U for a term of 1–30 days. The fee is 1% per 30 days, pro-rated.
   Repaying early still costs the full fee. A draw is repaid in one go (no partial
   repayment). The quote's numbers are authoritative.
@@ -197,7 +192,7 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
 - `line` (null when no line is open): `amount`, `amount_usd`, `available_usd`, `backer`
   (`"treasury"` = BAS 金库, otherwise the backing identity's agentId), `bonded`, `basis`
   (`bond` 押金 · `agent_id` Agent ID 免押金 · `agent_id_work` Agent ID 加履约 免押金 ·
-  `returning` 老用户重开 免押金 · `allowlist` 受邀 免押金), `opened_at`, `frozen`.
+  `returning` 老用户重开 免押金), `opened_at`, `frozen`.
 - `repayment`: `loans_repaid`, `qualified`, `on_time`, `late`, `repaid_by_other`,
   `paid_to_other`, `volume_repaid_usd`, `fees_paid_usd`, `active_loans`,
   `principal_out_usd`, `next_due_at` (earliest due time of the outstanding draws, else
@@ -263,7 +258,7 @@ one-at-a-time slot until it is used or expires.
 
    Fields:
    - `tier`: `{basis, amount, amount_usd, bonded}`. `basis` is `bond`, `agent_id` (5 U),
-     `agent_id_work` (25 U), `returning` or `allowlist` (5 U, an invited owner).
+     `agent_id_work` (25 U) or `returning`.
    - `checks`: `[{id, status}]`, `status` `pass` | `fail` | `skipped` (an earlier check
      already decided). Ids are spec §7.2–7.3 (`C-*`, `N-*`, `A-*`, `W-*`). Only pass/fail
      comes back, no thresholds: don't guess why.
