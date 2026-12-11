@@ -332,7 +332,9 @@ with a reason code instead of a transaction that would revert.
    - **amount**: 5–25 U per draw, within `line.available_usd`. A 25 U line with 22 U out
      cannot draw 3 U.
    - **term**: recommend **at least 8 days**, maximum 30.
-   - **recipient** `to`: any non-zero address. Confirm it.
+   - **recipient** `to`: any non-zero address except the pool contract itself (the pool
+     rejects a borrow to itself, so the backend answers `INVALID_REQUEST` instead of a
+     transaction). Confirm it.
 2. **Quote.**
    ```bash
    python3 scan.py credit-borrow --agent-id <agentId> --amount 5 --term-days 14 --to 0x<recipient>
