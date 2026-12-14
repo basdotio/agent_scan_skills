@@ -184,6 +184,13 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
 - `agent_id`, `agent_uid` (Agent Scan uid, for **vet-agent** or `scan.py agent --uid`;
   can be null), `name` (the `.ai` name of the line holder, else the previous holder, else
   the NFT holder; null if none), `exists`, `has_record`.
+- `verdict`: a one-word summary of facts already in the entry, for quick display; the
+  first that applies wins: `not_repaid_on_time` > `owner_not_repaid_on_time` (another
+  agent of the same owner) > `past_due` > `no_record` > `no_repayments_yet` >
+  `repaid_with_late` > `repaid_on_time`. Explain it with the fields below; it adds no rule.
+- `as_of_block` / `as_of_time` (top level): how fresh the backend's indexed data is. Right
+  after a transaction, a record that still shows the old state may just not be indexed
+  yet; line and bond state are read live from the chain.
 - `exists`: whether the agentId is registered on the BSC ERC-8004 registry the pool uses.
   `exists: false` means there is no such agent: say the agentId is not registered (check
   the number and the chain) rather than "no record".
@@ -199,7 +206,10 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
   null), `past_due`.
 - `raise_progress`: only for a treasury line below 25 U, else null. `next_line_usd`,
   `qualified_needed`, `days_needed`, `seconds_needed`, `blocked_by_late`,
-  `blocked_by_budget`, `budget_resets_at`. `blocked_by_budget` is `true` when the
+  `blocked_by_budget`, `budget_resets_at`, `record_threshold_met`. `record_threshold_met`
+  says whether the agent's on-chain repayment record meets the treasury's raise threshold
+  (yes/no only, never a number; `null` = unknown): while it is `false`, no raise goes out
+  even if every other field is met, and on-time repayments move it up. `blocked_by_budget` is `true` when the
   network's raise budget for this period can't cover this raise: no line is raised
   before `budget_resets_at` (Unix seconds, set only then), whatever the other fields say.
   It is a network-wide limit, not about this agent; say so. `false` means the budget is
@@ -288,7 +298,7 @@ one-at-a-time slot until it is used or expires.
    The owner signs the whole `consent` object with `eth_signTypedData_v4` (Agentic
    Wallet: `baw sign-message`, §6).
 4. **Request the line** within about 45 minutes of step 1: `deadline` must be no earlier
-   than the invitation's expiry (now + 15 minutes). Limit: 5 requests per owner per hour.
+   than the invitation's expiry (now + 30 minutes). Limit: 5 requests per owner per hour.
    ```bash
    python3 scan.py credit-line --agent-id <agentId> --consent-file consent.json --consent-sig 0x<signature>
    # Agentic Wallet: pass baw's signature and its separate signatureRecovery (§6)
@@ -314,7 +324,7 @@ one-at-a-time slot until it is used or expires.
    - `INVITE_PENDING` without `transaction`: that invitation has already been used, or
      it was issued to another owner or for another agent. Run
      `credit-check --agent-id <agentId>`.
-5. **Send it** with the owner's yes, before `invite.expiry` (15 minutes after issuing).
+5. **Send it** with the owner's yes, before `invite.expiry` (30 minutes after issuing).
    After that the invitation expires and you start again at step 1. With less than 2
    minutes left, don't send: a transaction mined after the expiry reverts
    (`InviteExpired`) and still costs gas. Wait for the expiry, then start again. The owner pays the
