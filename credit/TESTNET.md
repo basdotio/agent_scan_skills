@@ -254,10 +254,19 @@ there was one.
 If `state.sh` already has `AGENT_ID`, the identity exists, so skip to §3. If it has
 `REGISTER_TX` but no `AGENT_ID`, the identity was registered; skip the first block.
 
+Give the identity its own name, so the activity feed tells trial runs apart. The first
+run picks `bas-credit-trial-` plus 4 random hex characters and keeps it in `state.sh`;
+a run that resumes uses the same name:
+
+```bash
+[ -n "$AGENT_NAME" ] || { AGENT_NAME="bas-credit-trial-$(od -An -N2 -tx1 /dev/urandom | tr -d ' \n')"; echo "export AGENT_NAME=$AGENT_NAME" >> ~/.bas-credit-trial/state.sh; }
+echo $AGENT_NAME
+```
+
 Register:
 
 ```bash
-jq -n --arg to $REGISTRY --arg data "$(cast calldata 'register(string)' 'data:application/json,{"name":"bas-credit-trial"}')" \
+jq -n --arg to $REGISTRY --arg data "$(cast calldata 'register(string)' "data:application/json,{\"name\":\"$AGENT_NAME\"}")" \
    '{chain_id: "97", to: $to, data: $data, value: "0", gas: 400000}' > ~/.bas-credit-trial/register-tx.json
 H=$(~/.bas-credit-trial/send.sh ~/.bas-credit-trial/register-tx.json .) && echo "export REGISTER_TX=$H" >> ~/.bas-credit-trial/state.sh && echo $H
 ```
@@ -274,7 +283,7 @@ retry python3 scan.py credit-check --agent-id $AGENT_ID        # "exists": true,
 
 `name` in `credit-check` is the `.ai` name of the owner's Binance Agent ID, not the
 identity's own name, so it is `null` on the testnet. The web pages show the identity's
-own name (`bas-credit-trial`).
+own name (`$AGENT_NAME`, e.g. `bas-credit-trial-3fa2`).
 
 Report: the agent id and the registration transaction.
 
@@ -315,8 +324,8 @@ Report: the bond is posted, with both transactions.
 
 ## 4. Consent and line
 
-Do this straight after §3. `credit-line` issues the invitation, and it lives 15 minutes
-from that answer (`invite.expiry`). Each owner gets 5 requests per hour.
+Do this straight after §3. `credit-line` issues the invitation, and it lives 30 minutes
+from that answer (`invite.expiry`; an older backend gave 15). Each owner gets 5 requests per hour.
 
 ```bash
 retry python3 scan.py credit-eligibility --agent-id $AGENT_ID > ~/.bas-credit-trial/elig.json
