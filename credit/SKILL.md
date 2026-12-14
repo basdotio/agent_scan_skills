@@ -190,7 +190,9 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
   `repaid_with_late` > `repaid_on_time`. Explain it with the fields below; it adds no rule.
 - `as_of_block` / `as_of_time` (top level): how fresh the backend's indexed data is. Right
   after a transaction, a record that still shows the old state may just not be indexed
-  yet; line and bond state are read live from the chain.
+  yet. The line, bond, repayment and default fields all come from that index; only
+  `bond.releasable_after`, `raise_progress.blocked_by_budget` / `budget_resets_at` /
+  `record_threshold_met` and the pool's `budgets` are read live from the chain.
 - `exists`: whether the agentId is registered on the BSC ERC-8004 registry the pool uses.
   `exists: false` means there is no such agent: say the agentId is not registered (check
   the number and the chain) rather than "no record".
@@ -297,7 +299,7 @@ one-at-a-time slot until it is used or expires.
    `maxPremiumBps` `"0"`, `nonce` and `deadline` (about 1 hour from step 1). Get a yes.
    The owner signs the whole `consent` object with `eth_signTypedData_v4` (Agentic
    Wallet: `baw sign-message`, §6).
-4. **Request the line** within about 45 minutes of step 1: `deadline` must be no earlier
+4. **Request the line** within 30 minutes of step 1 (before the invitation expires): `deadline` must be no earlier
    than the invitation's expiry (now + 30 minutes). Limit: 5 requests per owner per hour.
    ```bash
    python3 scan.py credit-line --agent-id <agentId> --consent-file consent.json --consent-sig 0x<signature>
