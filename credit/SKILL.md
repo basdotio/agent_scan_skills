@@ -197,8 +197,11 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
 - `exists`: whether the agentId is registered on the BSC ERC-8004 registry the pool uses.
   `exists: false` means there is no such agent: say the agentId is not registered (check
   the number and the chain) rather than "no record".
-- `has_record: false` (with `exists: true`): nothing else is returned. Say "还没有记录".
-  It is not a score of 0 and not a negative signal.
+- `has_record: false` (with `exists: true`): only `owner_defaulted` and `verdict` come with
+  it (an older backend sends neither). Say "还没有记录". No record is not a score of 0 and
+  not a negative signal by itself; but if `owner_defaulted` is `true` (`verdict`
+  `owner_not_repaid_on_time`), say so too: the owner address has a 未按期归还 mark from
+  another agent, so this agent cannot borrow either.
 - `line` (null when no line is open): `amount`, `amount_usd`, `available_usd`, `backer`
   (`"treasury"` = BAS 金库, otherwise the backing identity's agentId), `bonded`, `basis`
   (`bond` 押金 · `agent_id` Agent ID 免押金 · `agent_id_work` Agent ID 加履约 免押金 ·
