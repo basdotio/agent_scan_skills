@@ -190,9 +190,10 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
   `repaid_with_late` > `repaid_on_time`. Explain it with the fields below; it adds no rule.
 - `as_of_block` / `as_of_time` (top level): how fresh the backend's indexed data is. Right
   after a transaction, a record that still shows the old state may just not be indexed
-  yet. The line, bond, repayment and default fields all come from that index; only
-  `bond.releasable_after`, `raise_progress.blocked_by_budget` / `budget_resets_at` /
-  `record_threshold_met` and the pool's `budgets` are read live from the chain.
+  yet. The line, bond, repayment, default and wallet fields all come from that index;
+  only `exists`, `bond.releasable_after`, `raise_progress.blocked_by_budget` /
+  `budget_resets_at` / `record_threshold_met` and the pool's `budgets` are read live from
+  the chain.
 - `exists`: whether the agentId is registered on the BSC ERC-8004 registry the pool uses.
   `exists: false` means there is no such agent: say the agentId is not registered (check
   the number and the chain) rather than "no record".
