@@ -70,7 +70,7 @@ The `credit-*` subcommands differ in three ways:
   exits **3**, because the reason code and what comes with it (`retry_at`,
   `bond_transactions`, or the pending `transaction` for `INVITE_PENDING`) are needed.
   `credit-eligibility` with `status: need_bond` is not a rejection (exit 0).
-- `--amount` is in U and is sent as an 18-decimal minimal-unit string. `credit-check`
+- `--amount` is in USDC and is sent as an 18-decimal minimal-unit string. `credit-check`
   drops `score_onchain` (BAS Credit does not show a score as a number).
 - `credit-eligibility` and `credit-line` wait at least 60 s: the backend may re-check the
   agent with the Doctor on the spot, which it caps at about 45 s (`--timeout` overrides).

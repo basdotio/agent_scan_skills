@@ -304,7 +304,7 @@ CREDIT_REJECTED_EXIT = 3          # business rejection: code 1 with data.reason
 # eligibility/line may run a Doctor re-check on the spot, which the backend caps
 # at about 45 s; 60 s covers that plus the rest of the review and the network.
 CREDIT_SLOW_TIMEOUT = 60.0
-U_DECIMALS = 18                   # $U has 18 decimals
+U_DECIMALS = 18                   # USDC on BSC has 18 decimals
 LOAN_STATUSES = ("active", "repaid", "defaulted")
 LOANS_MAX_PAGE_SIZE = 100         # backend caps page_size at 100
 AI_NAME_MAX_LEN = 128             # backend limit for check?name= (without ".ai")
@@ -499,13 +499,13 @@ def _loans_page_size(value: str) -> int:
 
 
 def _u_amount(value: str) -> str:
-    """Decimal $U amount (e.g. "5", "12.5") -> minimal-unit integer string (18 decimals)."""
+    """Decimal USDC amount (e.g. "5", "12.5") -> minimal-unit integer string (18 decimals)."""
     try:
         amount = Decimal(value.strip())
     except InvalidOperation:
-        raise argparse.ArgumentTypeError(f"expected an amount in U such as 5 or 12.5, got {value!r}")
+        raise argparse.ArgumentTypeError(f"expected an amount in USDC such as 5 or 12.5, got {value!r}")
     if not amount.is_finite() or amount <= 0:
-        raise argparse.ArgumentTypeError(f"amount must be a positive number of U, got {value!r}")
+        raise argparse.ArgumentTypeError(f"amount must be a positive number of USDC, got {value!r}")
     with localcontext() as ctx:
         ctx.prec = 80
         scaled = amount.scaleb(U_DECIMALS)
@@ -615,10 +615,10 @@ def add_credit_parsers(sub, common):
                        help="quote + unsigned pool.borrow transaction")
     s.add_argument("--agent-id", dest="agent_id", type=_uint_id, required=True)
     s.add_argument("--amount", type=_u_amount, required=True,
-                   help="amount in U, e.g. 5 (sent to the backend in 18-decimal minimal units)")
+                   help="amount in USDC, e.g. 5 (sent to the backend in 18-decimal minimal units)")
     s.add_argument("--term-days", dest="term_days", type=_positive_int, required=True,
                    help="term in days (recommended >= 8)")
-    s.add_argument("--to", type=_address, required=True, help="address that receives the U")
+    s.add_argument("--to", type=_address, required=True, help="address that receives the USDC")
     s.set_defaults(func=cmd_credit_borrow)
 
     s = sub.add_parser("credit-repay", parents=[common],
