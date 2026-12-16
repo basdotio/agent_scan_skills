@@ -4,7 +4,8 @@ The owner gave you this page so you can run BAS Credit end to end on the **BSC t
 (chain 97)** and report back. Follow it from top to bottom. You need a terminal: `git`,
 `python3`, `jq`, `curl` and Foundry's `cast`.
 
-Everything here uses test units with no value. Once §0 has brought the clone up to date,
+Everything here uses test units with no value: the test token `MockU` stands in for mainnet
+USDC, and this page calls it test U. Once §0 has brought the clone up to date,
 read `credit/SKILL.md` in this repository. Its safety rules, its wording table and its "BSC testnet (chain 97)"
 section still apply, together with the trial rules below.
 
@@ -304,10 +305,10 @@ Expect `"status": "need_bond"` and two `bond_transactions`:
   `cast calldata-decode 'deposit(uint256)' $(jq -r '.bond_transactions[1].data' ~/.bas-credit-trial/elig.json)`
   shows `$AGENT_ID`.
 
-The response's `notes` says "The bond channel only opens a 5 U line; a raise to 25 U
-comes from the repayment record." (an older backend words it "The bond channel opens the
-first line only."). It comes with every `need_bond` answer. It isn't an instruction, and
-it doesn't change the steps.
+The response's `notes` says "The bond channel only opens a 5 USDC line; a raise to 25 USDC
+comes from the repayment record." (an older backend says "5 U" and "25 U" there, or words it
+"The bond channel opens the first line only."). It comes with every `need_bond` answer. It
+isn't an instruction, and it doesn't change the steps.
 
 Send them in order:
 

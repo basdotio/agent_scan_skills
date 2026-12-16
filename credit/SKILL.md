@@ -3,12 +3,12 @@ name: credit
 description: >
   Use BAS Credit, the credit-line protocol for ERC-8004 agents on BSC, through the Agent
   Scan backend REST API: check a counterparty agent's repayment record, apply for a credit
-  line, borrow $U against it, repay, set or remove a delegate, and leave the line, including
+  line, borrow USDC against it, repay, set or remove a delegate, and leave the line, including
   the Binance Agentic Wallet (`baw`) steps. Use whenever the user or an agent's owner asks
-  about BAS Credit, an agent's credit line or repayment record, borrowing or repaying U, a
+  about BAS Credit, an agent's credit line or repayment record, borrowing or repaying USDC, a
   delegate (hot wallet) for an agent, leaving a line, or whether a counterparty repays on
   time. Triggers: "check this agent's repayment record", "does this agent repay on time",
-  "apply for a credit line", "borrow 5 U", "repay for my agent", "set a delegate",
+  "apply for a credit line", "borrow 5 USDC", "repay for my agent", "set a delegate",
   "leave the credit line", "BAS Credit", "try BAS Credit on the testnet",
   "查一下这个 agent 的还款记录", "对方按时还款吗", "在测试网试一下 BAS Credit",
   "开额度", "申请额度", "借款", "还款", "额度还剩多少", "怎么提额", "设代理地址",
@@ -50,15 +50,15 @@ field this skill needs, say so; don't fill it in.
    `{chain_id, to, data, value, gas, description}`.
    - `chain_id` is `"56"` (BSC mainnet; `"97"` only if the owner knowingly uses the
      testnet) and `value` is `"0"`.
-   - `to` is the contract the step names: the $U token
-     `0xcE24439F2D9C6a2289F741120FE202248B666666` for every approval (on the testnet,
+   - `to` is the contract the step names: the USDC token
+     `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` for every approval (on the testnet,
      chain 97, check against the testnet addresses in "BSC testnet" below instead); the pool for
      borrow, repay, `setDelegate` and `leave` (the same address as `consent.domain.verifyingContract` and
      `credit-check` → `evidence.pool`); the treasury for `firstLine` (`evidence.treasury`);
      the bond contract for the deposit. An agent with no record has no `evidence`, and
      no response gives the bond address. When you can't cross-check an address, show it
      to the owner and say it could not be checked.
-   - Approvals: exactly 5 U (`5000000000000000000`) to the bond contract, or exactly the
+   - Approvals: exactly 5 USDC (`5000000000000000000`) to the bond contract, or exactly the
      quote's `due` to the pool, never unlimited. In approval `data`
      (`0x095ea7b3` + spender + amount), the last 64 hex digits are the amount.
    - The borrow amount and recipient must match what the owner asked for.
@@ -106,27 +106,27 @@ field this skill needs, say so; don't fill it in.
 - Who can act: the **owner** (`ownerOf(agentId)`) signs the consent, opens the line,
   borrows and sets the delegate. One optional **delegate** set by the owner can also borrow
   and leave the line (§9). **Anyone** can repay.
-- Asset: $U (United Stables, 18 decimals) for the line, draws, fees and the bond. Gas is
+- Asset: USDC (18 decimals) for the line, draws, fees and the bond. Gas is
   paid in BNB by whoever sends the transaction.
-- The backer is the BAS treasury. Lines are 5 U or 25 U. The backend picks the tier in
+- The backer is the BAS treasury. Lines are 5 USDC or 25 USDC. The backend picks the tier in
   a fixed order, not the highest one the agent could reach. An owner who fails the
   no-bond checks (they include holding a Binance Agent ID) goes through the bond
-  channel: 5 U with a 5 U bond. An owner who passes them and comes back to the same
-  agent gets a `returning` line. Any other owner gets an Agent ID line, 25 U with a work
-  record or 5 U without, if their Agent ID hasn't been used for a line yet, and the bond
+  channel: 5 USDC with a 5 USDC bond. An owner who passes them and comes back to the same
+  agent gets a `returning` line. Any other owner gets an Agent ID line, 25 USDC with a work
+  record or 5 USDC without, if their Agent ID hasn't been used for a line yet, and the bond
   channel otherwise.
-- Each draw is 5–25 U for a term of 1–30 days. The fee is 1% per 30 days, pro-rated.
+- Each draw is 5–25 USDC for a term of 1–30 days. The fee is 1% per 30 days, pro-rated.
   Repaying early still costs the full fee. A draw is repaid in one go (no partial
   repayment). The quote's numbers are authoritative.
 - Amounts are minimal-unit strings (`amount`, `principal`, `fee`, `due`) with a
-  `*_usd` decimal string beside each (1 U = 1 USD); show the `_usd` value as "U". Times
+  `*_usd` decimal string beside each (1 USDC counted as 1 USD); show the `_usd` value as "USDC". Times
   are Unix seconds; show dates with a timezone.
 
 ### BSC testnet (chain 97)
 
 Only when the owner knowingly tests on the BSC testnet, against a backend that serves it.
 Every transaction then has `chain_id` `"97"`, and the check in safety rule 4 uses these
-addresses instead of the mainnet $U:
+addresses instead of the mainnet USDC:
 
 | Contract | Address |
 |---|---|
@@ -136,7 +136,7 @@ addresses instead of the mainnet $U:
 | Bond contract (bond deposit) | `0x126f5f88183350af8074901663F9e4BD1e65892F` |
 | ERC-8004 registry | `0x8004A818BFB912233c491871b3d84c89A494BD9e` |
 
-- The treasury's identity (consent `sponsorId`) is `3066`; the bond is 5 U, as on mainnet.
+- The treasury's identity (consent `sponsorId`) is `3066`; the bond is 5 MockU, as on mainnet.
 - Test units have no value: `MockU.mint(address,uint256)` is open to anyone. Gas is test
   BNB from a faucet.
 - The testnet runs shorter timers: a borrowing is markable 1 day after its due time, a
@@ -210,7 +210,7 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
   `paid_to_other`, `volume_repaid_usd`, `fees_paid_usd`, `active_loans`,
   `principal_out_usd`, `next_due_at` (earliest due time of the outstanding draws, else
   null), `past_due`.
-- `raise_progress`: only for a treasury line below 25 U, else null. `next_line_usd`,
+- `raise_progress`: only for a treasury line below 25 USDC, else null. `next_line_usd`,
   `qualified_needed`, `days_needed`, `seconds_needed`, `blocked_by_late`,
   `blocked_by_budget`, `budget_resets_at`, `record_threshold_met`. `record_threshold_met`
   says whether the agent's on-chain repayment record meets the treasury's raise threshold
@@ -241,7 +241,7 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
 
 Report facts, not a grade. The strongest negative facts are `defaulted`,
 `owner_defaulted` and `past_due`, followed by `late` > 0. `repaid_by_other` (someone else
-repaid) and `paid_to_other` (borrowed U went to another address) are neutral facts; state
+repaid) and `paid_to_other` (borrowed USDC went to another address) are neutral facts; state
 them. `check` has no per-draw ids or grace times: if `repayment.active_loans` > 0, add the
 outstanding-draw reminders (§8). For each draw's history, run
 `credit-loans --agent-id <id>`. For the wider picture (8183 jobs, feedback), use the
@@ -273,23 +273,23 @@ one-at-a-time slot until it is used or expires.
    and `tier` is null. See §7.
 
    Fields:
-   - `tier`: `{basis, amount, amount_usd, bonded}`. `basis` is `bond`, `agent_id` (5 U),
-     `agent_id_work` (25 U) or `returning`.
+   - `tier`: `{basis, amount, amount_usd, bonded}`. `basis` is `bond`, `agent_id` (5 USDC),
+     `agent_id_work` (25 USDC) or `returning`.
    - `checks`: `[{id, status}]`, `status` `pass` | `fail` | `skipped` (an earlier check
      already decided). Ids are spec §7.2–7.3 (`C-*`, `N-*`, `A-*`, `W-*`). Only pass/fail
      comes back, no thresholds: don't guess why.
    - `notes`: backend text, e.g. that a previous owner's bond is still held, or with
-     `need_bond` that the bond channel only opens a 5 U line (a raise comes from the
+     `need_bond` that the bond channel only opens a 5 USDC line (a raise comes from the
      repayment record).
    - `consent`: complete EIP-712 typed data `{types, primaryType: "Consent", domain,
      message}`. `domain` is `{name: "BAS Credit", version: "1", chainId: 56,
      verifyingContract: <pool>}`; `message` is `{agentId, sponsorId, owner,
      maxPremiumBps, nonce, deadline}`.
-2. **Bond, only if `status` is `need_bond`.** Explain the bond to the owner: 5 U, locked
+2. **Bond, only if `status` is `need_bond`.** Explain the bond to the owner: 5 USDC, locked
    while the line is open. It is returned automatically to whoever deposited it once the
    line has ended, nothing is outstanding and 4 days have passed since the deposit. It is
    forfeited if a draw is marked 未按期归还. With the owner's yes, send
-   `bond_transactions[0]` (`U.approve(bond, 5 U)`, gas 100,000), then
+   `bond_transactions[0]` (`USDC.approve(bond, 5 USDC)`, gas 100,000), then
    `bond_transactions[1]` (`bond.deposit(agentId)`, gas 350,000), then repeat step 1. If
    `notes` says a previous owner's bond is still held, the deposit refunds it to them in
    the same transaction. Alternatively, wait until that bond has been returned and apply
@@ -345,8 +345,8 @@ line; the pool is not paused. The backend checks all of this before quoting and 
 with a reason code instead of a transaction that would revert.
 
 1. Agree with the owner on three things:
-   - **amount**: 5–25 U per draw, within `line.available_usd`. A 25 U line with 22 U out
-     cannot draw 3 U.
+   - **amount**: 5–25 USDC per draw, within `line.available_usd`. A 25 USDC line with 22 USDC out
+     cannot draw 3 USDC.
    - **term**: recommend **at least 8 days**, maximum 30.
    - **recipient** `to`: any non-zero address except the pool contract itself (the pool
      rejects a borrow to itself, so the backend answers `INVALID_REQUEST` instead of a
@@ -355,7 +355,7 @@ with a reason code instead of a transaction that would revert.
    ```bash
    python3 scan.py credit-borrow --agent-id <agentId> --amount 5 --term-days 14 --to 0x<recipient>
    ```
-   `--amount` is in U; `scan.py` sends it in minimal units. The response:
+   `--amount` is in USDC; `scan.py` sends it in minimal units. The response:
    - `principal` / `principal_usd`, `fee` / `fee_usd`, `due` / `due_usd` (principal plus
      fee), `term_days`, `term_seconds`.
    - `due_at`, `defaultable_at` (end of grace), `qualifies_after`: estimates from now;
@@ -393,7 +393,7 @@ with a reason code instead of a transaction that would revert.
    The response: `loan_id`, `agent_id` (must be the agent you meant), `due` / `due_usd`
    (principal plus the full fee), `due_at`, `defaultable_at`, `qualifies_after`,
    `past_due`, `in_grace`, `markable`, `sender: "anyone"`, and `transactions`:
-   `[0]` `U.approve(pool, due)` (gas 100,000), then `[1]`
+   `[0]` `USDC.approve(pool, due)` (gas 100,000), then `[1]`
    `pool.repay(loanId, agentId, due)` (gas 450,000; 800,000 when the line is frozen or the
    agent was marked 未按期归还, because that repay also notifies the treasury and reverts
    with `HookStarved` below about 730,000). Rejections: `LOAN_NOT_FOUND`,
@@ -436,10 +436,10 @@ on mainnet) and before `due_at`.**
 
 **Late (repaid after `due_at`).** The draw still counts as qualified on-chain, but it is
 recorded as late, with three effects:
-- a line above 5 U is trimmed back to 5 U by the BAS keeper: the unused part first, the
+- a line above 5 USDC is trimmed back to 5 USDC by the BAS keeper: the unused part first, the
   rest as outstanding draws are repaid;
-- this agent permanently loses the raise to 25 U;
-- if the line ends and is reopened later, it reopens at 5 U.
+- this agent permanently loses the raise to 25 USDC;
+- if the line ends and is reopened later, it reopens at 5 USDC.
 
 **Not repaid on time (未按期归还).** Grace lasts 3 days after `due_at`, until
 `defaultable_at`. After that, anyone can mark the draw. The mark is permanent: there is no
@@ -457,7 +457,7 @@ If a repayment and a mark land in the same block, whichever comes first wins. Wh
 pool is paused, nobody can mark, but due dates keep running and repaying still works.
 
 **Line changes.**
-- The raise from 5 to 25 U is automatic (BAS keeper). It counts only the current owner's
+- The raise from 5 to 25 USDC is automatic (BAS keeper). It counts only the current owner's
   own draws on the line: 3 qualified draws, enough time since this owner first got a line
   for the agent, and no late repayment by this owner. A new owner of the NFT starts from zero. It also needs room
   in the network's raise budget for the period (`blocked_by_budget`). Progress is in
@@ -571,7 +571,7 @@ Every rejection has `reason` and `next_step`.
 | `TREASURY_FULL` | `retry_later` | Temporarily unavailable; try later |
 | `EPOCH_FULL` | `retry_at` | This period's budget for new lines is used up; try after `retry_at` |
 | `TRUST_FULL` | `retry_at` | This period's bond-free budget is used up; try after `retry_at` |
-| `NEED_BOND` | `deposit_bond` | The line needs a 5 U bond; `bond_transactions` is attached (§2 step 2) |
+| `NEED_BOND` | `deposit_bond` | The line needs a 5 USDC bond; `bond_transactions` is attached (§2 step 2) |
 | `BAD_CONSENT` | `sign_consent` | Consent edited, wrong owner or nonce, or too close to its deadline; redo from §2 step 1 |
 | `BAD_SIGNATURE` | `sign_consent` | Invalid signature; sign again with the owner's wallet |
 | `INVITE_PENDING` | `send_pending_transaction` | An invitation is still pending; send the attached `transaction` if there is one (§2 step 4) |
@@ -581,7 +581,7 @@ Every rejection has `reason` and `next_step`.
 | `NO_LINE` / `OWNER_CHANGED` | `check_eligibility_again` | Borrow: no treasury line, or the NFT changed hands since the line opened; apply again. Leave: the agent has no line to leave |
 | `LINE_FROZEN` | `not_available` | Borrow: the line is frozen |
 | `BOND_MISSING` | `deposit_bond` | Borrow or line: the bond for this line is missing, or a previous owner's bond is still held |
-| `LOAN_SIZE_OUT_OF_RANGE` | `fix_request` | Each draw must be 5–25 U |
+| `LOAN_SIZE_OUT_OF_RANGE` | `fix_request` | Each draw must be 5–25 USDC |
 | `TERM_OUT_OF_RANGE` | `fix_request` | The term must be 1–30 days |
 | `INSUFFICIENT_CAPACITY` | `fix_request` | More than the available line |
 | `INSUFFICIENT_LIQUIDITY` | `retry_later` | The pool can't lend that much right now; try later or a smaller amount |
@@ -604,7 +604,7 @@ On-chain reverts the owner may see:
 | `HookStarved` | Gas limit too low |
 | `FeeTooHigh` | Get a new quote |
 | `InsufficientCapacity` | More than the available line |
-| `LoanSizeOutOfRange` | Each draw must be 5–25 U |
+| `LoanSizeOutOfRange` | Each draw must be 5–25 USDC |
 | `TermOutOfRange` | The term must be 1–30 days |
 | `BorrowBlockedByBacker` | The NFT changed hands or the bond is missing |
 | `IsFrozen` / `Paused` | Not possible right now |
@@ -621,7 +621,7 @@ any credit-borrow / credit-repay result), run
 `credit-loans --agent-id <agentId> --status active` and end with one line per item, using
 `loan_id`, `principal_usd`, `due_at` and `defaultable_at` and comparing with the current
 time:
-- now ≤ `due_at`: `第 <loan_id> 笔 <principal_usd> U 将于 <due_at> 到期。`
+- now ≤ `due_at`: `第 <loan_id> 笔 <principal_usd> USDC 将于 <due_at> 到期。`
 - `due_at` < now ≤ `defaultable_at`:
   `第 <loan_id> 笔已逾期，宽限期到 <defaultable_at>，之后任何人可将其标记为未按期归还，标记永久有效。`
 - now > `defaultable_at`:
@@ -665,8 +665,8 @@ The response: `agent_id`, `owner`, `delegate` (`""` when none), `sponsor_id`, `b
   that count toward a raise and the time the agent first got a line, so a later line can
   be raised on that record. `raise_progress` is null while there is no line. The same
   owner, if never frozen and passing the no-bond checks, gets a `returning` line without a
-  bond. It is 25 U if the last line was 25 U and never lowered and the record is clean;
-  otherwise it is 5 U. Any other owner (for example after the agent NFT changes hands)
+  bond. It is 25 USDC if the last line was 25 USDC and never lowered and the record is clean;
+  otherwise it is 5 USDC. Any other owner (for example after the agent NFT changes hands)
   applies as a first-time applicant: an Agent ID line if they pass the no-bond checks and
   their Agent ID is still unused for a line, otherwise the bond channel.
 - `bas_line: false`: the line is from another sponsor, not the BAS treasury. The bond
@@ -681,13 +681,13 @@ The response: `agent_id`, `owner`, `delegate` (`""` when none), `sponsor_id`, `b
 Counterparty check:
 ```
 <name>（agentId <agent_id>）的 BAS Credit 还款记录
-额度：<line.amount_usd> U，<押金 | 免押金：Agent ID | Agent ID 加履约 | 老用户重开>，担保方 <BAS 金库 | agentId <backer>>，可用 <line.available_usd> U
-还款记录：已还 <loans_repaid> 笔（合格 <qualified>、按时 <on_time>、晚还 <late>），累计 <volume_repaid_usd> U，费用 <fees_paid_usd> U
-在借：<active_loans> 笔共 <principal_out_usd> U，下次到期 <next_due_at><，已逾期>
+额度：<line.amount_usd> USDC，<押金 | 免押金：Agent ID | Agent ID 加履约 | 老用户重开>，担保方 <BAS 金库 | agentId <backer>>，可用 <line.available_usd> USDC
+还款记录：已还 <loans_repaid> 笔（合格 <qualified>、按时 <on_time>、晚还 <late>），累计 <volume_repaid_usd> USDC，费用 <fees_paid_usd> USDC
+在借：<active_loans> 笔共 <principal_out_usd> USDC，下次到期 <next_due_at><，已逾期>
 别人代还 <repaid_by_other> 笔；打给他人 <paid_to_other> 笔
-未按期归还：无 | 有（<default.at>，<default.amount_usd> U，<default.tx 链接>），永久记录
+未按期归还：无 | 有（<default.at>，<default.amount_usd> USDC，<default.tx 链接>），永久记录
 owner 地址：无未按期归还记录 | 有未按期归还记录
-提额进度（到 <next_line_usd> U）：合格还款 <qualified>/<qualified + qualified_needed><，还需 <days_needed> 天 | <N> 小时 | <N> 分钟><，因晚还不能提额>
+提额进度（到 <next_line_usd> USDC）：合格还款 <qualified>/<qualified + qualified_needed><，还需 <days_needed> 天 | <N> 小时 | <N> 分钟><，因晚还不能提额>
 证据：<first_tx / last_tx 链接>
 ```
 No line open: replace the 额度 line with `额度：目前没有`. No record:
@@ -696,7 +696,7 @@ No line open: replace the 额度 line with `额度：目前没有`. No record:
 Line preview (before the consent and again before sending):
 ```
 开额度预览（需要你确认）
-档位：<tier.amount_usd> U，<押金 | 免押金：依据>，担保方 BAS 金库
+档位：<tier.amount_usd> USDC，<押金 | 免押金：依据>，担保方 BAS 金库
 第 1 步 签同意书：同意由 BAS 金库为 agentId <agentId> 提供额度；签名不动用资金；<deadline> 前有效
 第 2 步 发交易：treasury.firstLine，发往 <transaction.to>，gas <transaction.gas>，BNB 由你支付；<invite.expiry> 前发出
 ```
@@ -704,9 +704,9 @@ Line preview (before the consent and again before sending):
 Borrow preview:
 ```
 借款预览（需要你确认）
-金额 <principal_usd> U，打到 <to>
+金额 <principal_usd> USDC，打到 <to>
 期限 <term_days> 天：到期 <due_at>，宽限期到 <defaultable_at>（以上链时间为准）
-费用 <fee_usd> U，应还 <due_usd> U（提前还也收全额费用）
+费用 <fee_usd> USDC，应还 <due_usd> USDC（提前还也收全额费用）
 计入合格笔数：<是，<qualifies_after> 之后、到期前还才计入 | 否>（早于 qualifies_after 还不计入；晚还虽计入，但会降额并永久不能提额）
 交易：pool.borrow，发往 <transaction.to>，gas 上限至少 <transaction.gas>
 回复"确认"才会发出。
@@ -715,10 +715,10 @@ Borrow preview:
 Repay preview:
 ```
 还款预览（需要你确认）
-第 <loan_id> 笔：应还 <due_usd> U（本金 <principal_usd> + 费用 <fee_usd>），一次还清
+第 <loan_id> 笔：应还 <due_usd> USDC（本金 <principal_usd> + 费用 <fee_usd>），一次还清
 时间：<已过 <qualifies_after> 且未到期：计入合格 | <qualifies_after> 之前：现在还不计入合格 | 期限短于合格持有期：不会计入合格 | 已过到期日：记为晚还 | 已过宽限期：随时可能被标记>
 <接口没给 qualifies_after 时加一句：合格时间按借出后 7 天估算，以接口为准>
-交易 1：U.approve(pool, <due_usd> U)，gas <transactions[0].gas>；交易 2：pool.repay，发往 <transactions[1].to>，gas <transactions[1].gas>
+交易 1：USDC.approve(pool, <due_usd> USDC)，gas <transactions[0].gas>；交易 2：pool.repay，发往 <transactions[1].to>，gas <transactions[1].gas>
 回复"确认"才会发出。
 ```
 
@@ -734,8 +734,8 @@ agentId <agent_id>：代理地址 <current_delegate 或"无"> → <delegate | �
 Leave preview:
 ```
 退出额度预览（需要你确认，退出后不能撤回）
-agentId <agent_id>：<line_usd> U 额度全部退回<BAS 金库 | 担保方 agentId <sponsor_id>>；还款记录保留，再用需要重新申请
-押金：<无 | <bond.amount_usd> U，<releasable_after> 之后由定时任务自动退回 <bond.depositor>>
+agentId <agent_id>：<line_usd> USDC 额度全部退回<BAS 金库 | 担保方 agentId <sponsor_id>>；还款记录保留，再用需要重新申请
+押金：<无 | <bond.amount_usd> USDC，<releasable_after> 之后由定时任务自动退回 <bond.depositor>>
 交易：pool.leave，发往 <transaction.to>，从 owner 或代理地址发出，gas 上限至少 <transaction.gas>
 回复"确认"才会发出。
 ```
@@ -745,7 +745,7 @@ In English, keep the same structure and use the English column of the wording ta
 ## Conventions
 
 - Key is the on-chain `agentId` on BSC (chain 56); credit-* commands don't take `uid`.
-- `--amount` is in U (e.g. `5`); `scan.py` sends it as an 18-decimal minimal-unit string.
+- `--amount` is in USDC (e.g. `5`); `scan.py` sends it as an 18-decimal minimal-unit string.
 - `scan.py` never signs or sends. `credit-line` is the only call that changes backend state
   (it issues an invitation); the other credit-* calls only read.
 - Paths: `scan.py` calls the backend routes `/agent/credit/{check,loans,eligibility,tx/borrow,tx/repay,tx/delegate,tx/leave}`
