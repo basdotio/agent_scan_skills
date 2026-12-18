@@ -296,7 +296,7 @@ one-at-a-time slot until it is used or expires.
      `notes`, `consent` and `bond_transactions`.
 
    A rejection exits 3 with `status: rejected`, `reason`, `next_step`, `checks`, `notes`,
-   and `retry_at` (next period start) for `EPOCH_FULL` / `TRUST_FULL` / `LINE_OPENED_THIS_EPOCH`. It has no `consent`
+   and `retry_at` (next period start) for `EPOCH_FULL` / `LINE_OPENED_THIS_EPOCH`. It has no `consent`
    and `tier` is null. See §7.
 
    Fields:
@@ -608,7 +608,6 @@ Every rejection has `reason` and `next_step`.
 | `POOL_PAUSED` | `retry_later` | The pool is paused; try later |
 | `TREASURY_FULL` | `retry_later` | Temporarily unavailable; try later |
 | `EPOCH_FULL` | `retry_at` | This period's budget for new lines is used up; try after `retry_at` |
-| `TRUST_FULL` | `retry_at` | This period's bond-free budget is used up; try after `retry_at` |
 | `NEED_BOND` | `deposit_bond` | The line needs a 5 USDC bond; `bond_transactions` is attached (§2 step 2) |
 | `BAD_CONSENT` | `sign_consent` | Consent edited, wrong owner or nonce, or too close to its deadline; redo from §2 step 1 |
 | `BAD_SIGNATURE` | `sign_consent` | Invalid signature; sign again with the owner's wallet |
