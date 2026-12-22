@@ -20,21 +20,21 @@ PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_pro
 DELEGATE = "0x000000000000000000000000000000000000dEaD"
 OWNER = "0x7ee596E6e883700fC6541C273ca7F7168E1ec76C"
 ZERO = "0x0000000000000000000000000000000000000000"
-POOL = "0xD219476E83C4b9A1901A01C8b95171F1403cfF85"
+POOL = "0x1DE1b539c6503113F5DdAB5E25F80DED9E77D4B5"   # CreditPool proxy, BSC mainnet
 
 DELEGATE_QUOTE = {
     "agent_id": "3072", "owner": OWNER, "current_delegate": "", "delegate": DELEGATE, "clears": False,
     "sender": "owner",
-    "transaction": {"chain_id": "97", "to": POOL, "data": "0x94dcf2e6", "value": "0", "gas": 150000,
+    "transaction": {"chain_id": "56", "to": POOL, "data": "0x94dcf2e6", "value": "0", "gas": 150000,
                     "description": "Set the agent's delegate (owner only)"},
 }
 LEAVE_QUOTE = {
-    "agent_id": "3072", "owner": OWNER, "delegate": "", "sponsor_id": "3066", "bas_line": True,
+    "agent_id": "3072", "owner": OWNER, "delegate": "", "sponsor_id": "425229", "bas_line": True,
     "line": "5000000000000000000", "line_usd": "5", "frozen": False,
     "bond": {"depositor": OWNER, "amount": "5000000000000000000", "amount_usd": "5",
              "releasable_after": 1796324003},
     "sender": "owner or delegate",
-    "transaction": {"chain_id": "97", "to": POOL, "data": "0x67dfd4c9", "value": "0", "gas": 600000,
+    "transaction": {"chain_id": "56", "to": POOL, "data": "0x67dfd4c9", "value": "0", "gas": 600000,
                     "description": "Leave the line, handing it back to the sponsor (owner or delegate sends)"},
 }
 

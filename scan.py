@@ -16,6 +16,9 @@ Either style works (see backend_url):
   public gateway  https://www.agent.bas.io/agent/api   (serves /agent/api/<rest>)
   backend root    http://<backend host:port>           (serves /agent/<rest>)
 
+Timeout: --timeout is in seconds; env AGENT_SCAN_TIMEOUT is in milliseconds, as the
+Agent Scan MCP server reads it (default 15000). --timeout wins over the env var.
+
 Examples:
   python3 scan.py leaderboard --board commerce --ecosystem
   python3 scan.py search --name price
@@ -31,8 +34,10 @@ exits 3.
 """
 import argparse
 import json
+import math
 import os
 import re
+import socket
 import sys
 import unicodedata
 import urllib.error
@@ -54,6 +59,15 @@ def fail(msg):
 BACKEND_ROUTE_PREFIX = "/agent"
 GATEWAY_BASE_SUFFIX = "/agent/api"
 
+# Request timeout. `--timeout` is in seconds. AGENT_SCAN_TIMEOUT is in milliseconds,
+# as the Agent Scan MCP server reads it, so one value in the shell means the same to both.
+TIMEOUT_ENV = "AGENT_SCAN_TIMEOUT"
+DEFAULT_TIMEOUT_MS = 15000
+MS_PER_SECOND = 1000.0
+# A read timeout raises socket.timeout on Python 3.9 (macOS's own python3), which is not
+# TimeoutError before 3.10; from 3.10 the two are the same class.
+TIMEOUT_ERRORS = (TimeoutError, socket.timeout)
+
 
 def backend_url(base: str, route: str) -> str:
     """URL for backend `route` under `base` (trailing slashes on `base` are ignored).
@@ -69,6 +83,27 @@ def backend_url(base: str, route: str) -> str:
     if is_gateway and route.startswith(BACKEND_ROUTE_PREFIX + "/"):
         return root + route[len(BACKEND_ROUTE_PREFIX):]
     return root + route
+
+
+def resolve_timeout(flag_seconds: Optional[float], env_ms: Optional[str], min_seconds: float = 0.0) -> float:
+    """Request timeout in seconds.
+
+    An explicit `--timeout` (seconds) wins as given. Otherwise AGENT_SCAN_TIMEOUT
+    (milliseconds; unset or blank means DEFAULT_TIMEOUT_MS), raised to `min_seconds`, the
+    floor a slow endpoint sets. Raises ValueError when AGENT_SCAN_TIMEOUT is not a
+    positive, finite number of milliseconds.
+    """
+    if flag_seconds:
+        return flag_seconds
+    raw = env_ms.strip() if env_ms and env_ms.strip() else str(DEFAULT_TIMEOUT_MS)
+    try:
+        ms = float(raw)
+    except ValueError:
+        ms = math.nan
+    if not math.isfinite(ms) or ms <= 0:
+        raise ValueError(f"{TIMEOUT_ENV} must be a positive number of milliseconds "
+                         f"(e.g. 60000 for 60 s), got {env_ms!r}")
+    return max(ms / MS_PER_SECOND, min_seconds)
 
 
 def _request(base: str, method: str, path: str, timeout: float,
@@ -94,7 +129,7 @@ def _request(base: str, method: str, path: str, timeout: float,
         fail(f"backend HTTP {e.code} on {method} {path}")
     except urllib.error.URLError as e:
         fail(f"backend unreachable on {method} {path}: {e.reason}")
-    except TimeoutError:
+    except TIMEOUT_ERRORS:
         fail(f"backend timed out on {method} {path}")
 
     try:
@@ -654,7 +689,9 @@ def build_parser():
                         help="public gateway https://<host>/agent/api or backend root URL "
                              "(required; env AGENT_SCAN_API_BASE or this flag)")
     common.add_argument("--timeout", type=float, default=argparse.SUPPRESS,
-                        help="request timeout seconds (default 15)")
+                        help="request timeout in SECONDS; overrides env AGENT_SCAN_TIMEOUT, which is in "
+                             "MILLISECONDS (default 15000 = 15 s; credit-eligibility and credit-line "
+                             "wait at least 60 s unless --timeout is given)")
 
     p = argparse.ArgumentParser(prog="scan.py", parents=[common],
                                 description="Agent Scan CLI (no MCP, REST only)")
@@ -742,8 +779,11 @@ def main():
         fail(f"backend base URL must be an http(s) URL without ?query or #fragment, such as "
              f"https://www.agent.bas.io/agent/api; got {args.base!r}")
     # Slow credit endpoints set `min_timeout`; an explicit --timeout still wins.
-    args.timeout = getattr(args, "timeout", None) or max(
-        float(os.environ.get("AGENT_SCAN_TIMEOUT", "15")), getattr(args, "min_timeout", 0.0))
+    try:
+        args.timeout = resolve_timeout(getattr(args, "timeout", None), os.environ.get(TIMEOUT_ENV),
+                                       getattr(args, "min_timeout", 0.0))
+    except ValueError as e:
+        fail(str(e))
     args.func(args)
 
 
