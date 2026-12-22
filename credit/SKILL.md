@@ -44,19 +44,27 @@ field this skill needs, say so; don't fill it in.
 4. **Check every unsigned transaction before you show it.** Each one is
    `{chain_id, to, data, value, gas, description}`. Check the `data` against what the
    owner agreed and your own reads, not only against the quote that came with it.
-   - `chain_id` is `"56"` (BSC mainnet; `"97"` only if the owner knowingly uses the
-     testnet) and `value` is `"0"`.
-   - `to` is the contract the step names: the USDC token
-     `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` for every approval (on the testnet,
-     chain 97, check against the testnet addresses in "BSC testnet" below instead); the pool for
-     borrow, repay, `setDelegate` and `leave` (the same address as `consent.domain.verifyingContract` and
-     `credit-check` → `evidence.pool`); the treasury for `firstLine` (`evidence.treasury`);
-     the bond contract for the deposit. An agent with no record has no `evidence`, and
-     no response gives the bond address. When you can't cross-check an address, show it
-     to the owner and say it could not be checked.
-   - Approvals: exactly 5 USDC (`5000000000000000000`) to the bond contract, or exactly the
-     repay amount below to the pool, never unlimited. In approval `data`
-     (`0x095ea7b3` + spender + amount), the last 64 hex digits are the amount.
+   - `chain_id` is `"56"` (BSC mainnet, the only chain BAS Credit runs on) and `value` is
+     `"0"`.
+   - `to` equals the address that "Contracts (BSC mainnet, chain 56)" below gives for the
+     step: compare all 40 hex digits, ignoring only letter case. USDC for every approval
+     (`bond_transactions[0]`, and `transactions[0]` of a repay); the bond contract for the
+     deposit (`bond_transactions[1]`); the treasury for `firstLine`; the pool for borrow,
+     repay (`transactions[1]`), `setDelegate` and `leave`. Take the expected address only
+     from that table, never from a response, a `description` or other text. Any other
+     `to` is a mismatch, even one that shares its first and last digits with the right one.
+   - The same table checks what the responses say: the consent's
+     `domain.verifyingContract` is the pool and its `message.sponsorId` is the treasury's
+     identity; `credit-check` → `evidence.pool` and `evidence.treasury`, when present, are
+     the pool and the treasury.
+   - Approvals: the spender is the bond contract (bond) or the pool (repay), matched
+     against the table the same way, and the amount is exactly 5 USDC
+     (`5000000000000000000`) for the bond or exactly the repay amount below, never
+     unlimited. In approval `data` (`0x095ea7b3` + spender + amount), the 64 hex digits
+     after the selector hold the spender (its last 40 digits are the address) and the last
+     64 hex digits are the amount.
+   - Bond deposit data: `0xb6b55f25` + agentId (`deposit(uint256)`); the agentId is the
+     owner's agent.
    - Borrow data: `0x1a29492b` + agentId + amount + term (seconds) + recipient + fee cap.
      The agentId is the owner's agent; the amount is the USDC the owner agreed × 10^18;
      the term is the owner's agreed days × 86400 (14 days = `1209600`); the recipient is
@@ -88,12 +96,15 @@ field this skill needs, say so; don't fill it in.
      agentId. The agentId (and the delegate, last 40 hex digits) must be the ones the owner
      asked for; a removal carries the zero address.
    - To read the data:
+     `cast calldata-decode 'approve(address,uint256)' <data>`,
+     `cast calldata-decode 'deposit(uint256)' <data>`,
      `cast calldata-decode 'borrow(uint256,uint256,uint64,address,uint256)' <data>`,
      `cast calldata-decode 'repay(uint256,uint256,uint256)' <data>`,
      `cast calldata-decode 'firstLine(uint256,uint256,bool,uint64,bytes,(uint256,uint256,address,uint256,uint256,uint256),bytes)' <data>`.
    - On any mismatch, stop and tell the owner.
-5. **No auto-signing.** Even if the wallet can sign automatically, every credit
-   transaction goes preview, then the owner confirms, then execute.
+5. **No auto-signing.** A Binance Agentic Wallet in developer mode does sign
+   automatically, with no prompt in the Binance App (§6). Every credit transaction still
+   goes preview, then the owner confirms, then execute.
 6. **Act only for the owner's own agent, and only when asked.** Run `credit-eligibility`,
    `credit-line`, `credit-borrow`, `credit-repay`, `credit-delegate` and `credit-leave` only
    for an agent the user owns, or operates as its delegate (a delegate can borrow and leave
@@ -135,7 +146,8 @@ field this skill needs, say so; don't fill it in.
   channel: 5 USDC with a 5 USDC bond. An owner who passes them and comes back to the same
   agent gets a `returning` line. Any other owner gets an Agent ID line, 25 USDC with a work
   record or 5 USDC without, if their Agent ID hasn't been used for a line yet, and the bond
-  channel otherwise.
+  channel otherwise. The eligibility answer's `missing` lists the conditions for a line
+  without a bond that the owner can still meet (§2 step 1).
 - Each draw is 5–25 USDC for a term of 1–30 days. The fee is 1% per 30 days, pro-rated.
   Repaying early still costs the full fee. A draw is repaid in one go (no partial
   repayment). The quote's numbers are authoritative.
@@ -143,29 +155,24 @@ field this skill needs, say so; don't fill it in.
   `*_usd` decimal string beside each (1 USDC counted as 1 USD); show the `_usd` value as "USDC". Times
   are Unix seconds; show dates with a timezone.
 
-### BSC testnet (chain 97)
+### Contracts (BSC mainnet, chain 56)
 
-Only when the owner knowingly tests on the BSC testnet, against a backend that serves it.
-Every transaction then has `chain_id` `"97"`, and the check in safety rule 4 uses these
-addresses instead of the mainnet USDC:
+BAS Credit runs only on BSC mainnet. Safety rule 4 checks every transaction's `to`, every
+approval's spender and the consent's `verifyingContract` against this table:
 
-| Contract | Address |
-|---|---|
-| Test token (`MockU`, "Mock United Stables", 18 decimals) | `0x4664886cED7928c70339109C19F4Df6DaB4bEcDa` |
-| Pool (borrow, repay, `setDelegate`, `leave`; consent `verifyingContract`) | `0xD219476E83C4b9A1901A01C8b95171F1403cfF85` |
-| Treasury (`firstLine`) | `0xfD7FFa647Cd73347f2F0de940ebf144D44Cb6115` |
-| Bond contract (bond deposit) | `0x126f5f88183350af8074901663F9e4BD1e65892F` |
-| ERC-8004 registry | `0x8004A818BFB912233c491871b3d84c89A494BD9e` |
+| Contract | Address | `to` of |
+|---|---|---|
+| USDC (Binance-Peg, 18 decimals) | `0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d` | every approval: the bond's and each repayment's |
+| Pool (CreditPool, proxy) | `0x1DE1b539c6503113F5DdAB5E25F80DED9E77D4B5` | borrow, repay, `setDelegate`, `leave`; also the repay approval's spender and the consent's `verifyingContract` |
+| Treasury (TreasurySponsor, proxy) | `0x5b9535D343DD2EaAFc904e8b025358aaCc951Ccb` | `firstLine` |
+| Bond contract (InviteBond) | `0x8b2564522561c24B754d963C080dA18fff3E067a` | the bond deposit; also the bond approval's spender |
+| ERC-8004 identity registry | `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` | none: read `ownerOf(agentId)` here |
 
-- The treasury's identity (consent `sponsorId`) is `3066`; the bond is 5 MockU, as on mainnet.
-- Test units have no value: `MockU.mint(address,uint256)` is open to anyone. Gas is test
-  BNB from a faucet.
-- The testnet runs shorter timers: a borrowing is markable 1 day after its due time, a
-  repayment counts toward the record 20 minutes after the draw, and a line with no draw
-  for 2 hours is reclaimed. A bond comes back once its line is closed, and no earlier than
-  1 hour after the deposit.
-- `baw` has no BSC testnet: sign and send with another wallet (§6, "Other wallets").
-- Never send mainnet funds to these addresses, and never use these addresses on chain 56.
+- The pool and the treasury are upgradeable proxies. The addresses above are the
+  proxies, and they are what every transaction goes to, never an implementation address.
+- The treasury's identity, the consent's `sponsorId`, is agentId `425229`.
+- Compare an address in full, ignoring only letter case. Never accept one because its
+  first and last digits match.
 
 ## Prerequisite
 
@@ -180,12 +187,20 @@ Code): that is the clone root when this folder is linked from the clone. If neit
 `scan.py`, ask the user where their clone is (README, Install). For a self-hosted backend,
 set `AGENT_SCAN_API_BASE` to its root URL (`http://<host>:<port>`); `scan.py` handles both.
 
+Timeouts use two units. `--timeout` is in **seconds**. The environment variable
+`AGENT_SCAN_TIMEOUT` is in **milliseconds**, the unit the Agent Scan MCP server reads it
+in, so one export serves both (`export AGENT_SCAN_TIMEOUT=60000` is 60 s). Without either,
+`scan.py` waits 15 s (15000 ms). `credit-eligibility` and `credit-line` wait at least 60 s
+whatever `AGENT_SCAN_TIMEOUT` says; only `--timeout` sets them lower.
+
 The backend always answers HTTP 200 with `{code, status, msg, data}`; `scan.py` prints
 `data`. Exit codes:
 - `0`: ok (`code` 0). Note that `credit-eligibility` with `status: need_bond` is also 0.
 - `3`: business rejection (`code` 1 with `data.reason`). Stdout is
   `{"ok": false, "reason": "<CODE>", "next_step": "<step>", "data": {...}}`; see §7.
-- `1`: backend fault ("Internal Error", no `data`), HTTP or network error, or timeout.
+- `1`: backend fault ("Internal Error", no `data`), HTTP or network error, timeout
+  (`error: backend timed out on ...`), or an `AGENT_SCAN_TIMEOUT` that is not a positive
+  number of milliseconds.
 - `2`: bad arguments.
 
 If the backend has the routes but BAS Credit is not configured, every call is rejected
@@ -211,9 +226,9 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
 - `as_of_block` / `as_of_time` (top level): how fresh the backend's indexed data is. Right
   after a transaction, a record that still shows the old state may just not be indexed
   yet. The line, bond, repayment, default and wallet fields all come from that index;
-  only `exists`, `bond.releasable_after`, `raise_progress.blocked_by_budget` /
-  `budget_resets_at` / `record_threshold_met` and the pool's `budgets` are read live from
-  the chain.
+  only `exists`, `bond.releasable_after` and `raise_progress.blocked_by_budget` /
+  `budget_resets_at` / `record_threshold_met` are read live from the chain (as are the
+  backend's `/credit/pool` `budgets`, `paused` and `paused_until`; see Conventions).
 - `exists`: whether the agentId is registered on the BSC ERC-8004 registry the pool uses.
   `exists: false` means there is no such agent: say the agentId is not registered (check
   the number and the chain) rather than "no record".
@@ -241,9 +256,9 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
   It is a network-wide limit, not about this agent; say so. `false` means the budget is
   there; `null` (or missing, on an older backend) means unknown.
   `seconds_needed` is the same wait in seconds, rounded up (older backends may omit
-  it). `days_needed` rounds up to whole days, so any wait under a day reads 1 (a 1-hour
-  testnet seasoning too): when `seconds_needed` is under 86400, give the wait in hours,
-  or in minutes under an hour, rounded up; otherwise use `days_needed`.
+  it). `days_needed` rounds up to whole days, so any wait under a day reads 1: when
+  `seconds_needed` is under 86400, give the wait in hours, or in minutes under an hour,
+  rounded up; otherwise use `days_needed`.
 - `bond` (null when the agent never posted a deposit): its latest deposit. `status`
   `active` (held, 押金在押), `released` (returned, 已退回) or `slashed` (kept after a draw
   was not repaid on time, 已没收); `depositor` (it goes back here, not necessarily to the
@@ -278,26 +293,50 @@ one-at-a-time slot until it is used or expires.
    ```bash
    python3 scan.py credit-eligibility --agent-id <agentId> > eligibility.json
    ```
-   This can take up to about a minute: when the last Doctor measurement isn't enough,
-   the backend re-checks the agent on the spot (at most about 45 s), and `scan.py` waits
-   60 s. If it times out (exit 1), the re-check still finishes on the backend and a
-   timeout leaves no penalty: wait a minute and run it again.
+   This can take up to about a minute: when the endpoint check is the last condition
+   for a line without a bond still open and the last Doctor measurement isn't enough, the
+   backend re-checks the agent on the spot (at most about 45 s), and `scan.py` waits at
+   least 60 s here (units of `--timeout` and `AGENT_SCAN_TIMEOUT`: Prerequisite). If it
+   times out (exit 1), the re-check still finishes on the backend and a timeout leaves no
+   penalty: wait a minute and run it again.
 
    The response (exit 0) has `status`:
-   - `ready`: `next_step: sign_consent`, plus `tier`, `checks`, `notes`, `consent`.
+   - `ready`: `next_step: sign_consent`, plus `tier`, `checks`, `missing`, `notes`,
+     `consent`.
    - `need_bond`: `reason: NEED_BOND`, `next_step: deposit_bond`, plus `tier`, `checks`,
-     `notes`, `consent` and `bond_transactions`.
+     `missing`, `notes`, `consent` and `bond_transactions`.
 
-   A rejection exits 3 with `status: rejected`, `reason`, `next_step`, `checks`, `notes`,
-   and `retry_at` (next period start) for `EPOCH_FULL` / `LINE_OPENED_THIS_EPOCH`. It has no `consent`
-   and `tier` is null. See §7.
+   A rejection exits 3 with `status: rejected`, `reason`, `next_step`, `checks`,
+   `missing`, `notes`, and `retry_at` (next period start) for `EPOCH_FULL` /
+   `LINE_OPENED_THIS_EPOCH`. It has no `consent` and `tier` is null. See §7.
 
    Fields:
    - `tier`: `{basis, amount, amount_usd, bonded}`. `basis` is `bond`, `agent_id` (5 USDC),
      `agent_id_work` (25 USDC) or `returning`.
-   - `checks`: `[{id, status}]`, `status` `pass` | `fail` | `skipped` (an earlier check
-     already decided). Ids are spec §7.2–7.3 (`C-*`, `N-*`, `A-*`, `W-*`). Only pass/fail
-     comes back, no thresholds: don't guess why.
+   - `checks`: `[{id, status}]` for the common checks only, the C group (`C-1` … `C-14`:
+     the conditions every application must meet, such as the pool not being paused).
+     `status` is `pass` | `fail` | `skipped` (an earlier check already decided). Only
+     pass/fail comes back, no thresholds: don't guess why. The conditions for a line
+     without a bond are not in `checks`; never read them from it. What the owner can still
+     do about them is in `missing`.
+   - `missing`: the conditions for a line without a bond that the owner can still meet,
+     every one that is not met, all at once, always in this order:
+
+     | Code | Meaning | What the owner can do |
+     |---|---|---|
+     | `NO_AGENT_ID` | The address that owns the agent holds no Binance Agent ID | That address needs an Agent ID of its own, claimed in the Binance App (Web3 wallet → Agent ID); one in another wallet doesn't count. It counts 7 days after it is claimed |
+     | `AGENT_ID_TOO_NEW` | That address has held its Agent ID for less than 7 days | Wait until 7 days after it was claimed |
+     | `AGENT_TOO_NEW` | The agent was registered less than 7 days ago (or is not indexed yet) | Wait until 7 days after registration |
+     | `ENDPOINT_SILENT` | BAS Agent Doctor has no recent answer from an endpoint the agent declares; it can also just mean no recent check ran | Make sure an endpoint in the agent's registration file answers. Once the other conditions are met, the eligibility call checks it on the spot; after a failed check the next can run 1 hour later |
+     | `AGENT_ID_USED` | This Agent ID has already opened its one first line without a bond | Nothing to wait for: this Agent ID can't open another; the bond lane stays open |
+
+     It is always an array, `[]` when there is nothing to list: when every condition is
+     met, and also when something else decides the answer (for example an earlier check
+     rejected the application). So `need_bond` with `missing: []` means none of these
+     codes is what stands in the way, and the answer doesn't say what is: don't guess;
+     a line with a bond is still possible. Tell the owner each listed code in plain
+     words, with what they can do; after fixing or waiting, run this step again. With
+     `need_bond`, `reason` stays `NEED_BOND` whatever `missing` lists.
    - `notes`: backend text, e.g. that a previous owner's bond is still held, or with
      `need_bond` that the bond channel only opens a 5 USDC line (a raise comes from the
      repayment record).
@@ -305,8 +344,10 @@ one-at-a-time slot until it is used or expires.
      message}`. `domain` is `{name: "BAS Credit", version: "1", chainId: 56,
      verifyingContract: <pool>}`; `message` is `{agentId, sponsorId, owner,
      maxPremiumBps, nonce, deadline}`.
-2. **Bond, only if `status` is `need_bond`.** Explain the bond to the owner: 5 USDC, locked
-   while the line is open. It is returned automatically to whoever deposited it once the
+2. **Bond, only if `status` is `need_bond`.** If `missing` lists anything, first tell the
+   owner what it means (step 1): they can meet those conditions and apply for a line
+   without a bond later, or take the bond lane now. Explain the bond to the owner: 5 USDC,
+   locked while the line is open. It is returned automatically to whoever deposited it once the
    line has ended, nothing is outstanding and 4 days have passed since the deposit. It is
    forfeited if a draw is marked 未按期归还. With the owner's yes, send
    `bond_transactions[0]` (`USDC.approve(bond, 5 USDC)`, gas 100,000), then
@@ -318,9 +359,10 @@ one-at-a-time slot until it is used or expires.
    ```bash
    python3 -c 'import json,sys; json.dump(json.load(sys.stdin)["consent"], sys.stdout)' < eligibility.json > consent.json
    ```
-   Show the owner the domain (`BAS Credit`, chain 56 or 97 on the testnet, the pool address) and the message:
-   `agentId`, `sponsorId` (the treasury's identity), `owner` (must be their address),
-   `maxPremiumBps` `"0"`, `nonce` and `deadline` (about 1 hour from step 1). Get a yes.
+   Show the owner the domain (`BAS Credit`, chain 56, `verifyingContract` the pool from
+   "Contracts" above) and the message: `agentId`, `sponsorId` (the treasury's identity,
+   `425229`), `owner` (must be their address), `maxPremiumBps` `"0"`, `nonce` and
+   `deadline` (about 1 hour from step 1). Get a yes.
    The owner signs the whole `consent` object with `eth_signTypedData_v4` (Agentic
    Wallet: `baw sign-message`, §6).
 4. **Request the line** within 30 minutes of step 1 (before the invitation expires): `deadline` must be no earlier
@@ -337,8 +379,8 @@ one-at-a-time slot until it is used or expires.
    Without it the bytes go as given (a contract wallet's signature can end in 0 or 1).
    The backend reruns every check (it may also re-check with the Doctor; same wait as
    step 1), then signs an invitation. Success (exit 0): `status: ready`,
-   `next_step: send_transaction`, `tier`, `checks` (now including C-9 to C-12), `notes`,
-   `invite: {basis, amount, amount_usd, bonded, expiry}` and `transaction` (`to` = the
+   `next_step: send_transaction`, `tier`, `checks` (now including C-9 to C-12), `missing`,
+   `notes`, `invite: {basis, amount, amount_usd, bonded, expiry}` and `transaction` (`to` = the
    treasury, `value` `"0"`, `gas` 600,000, `treasury.firstLine(...)`). Decode its `data`
    and check the agentId, amount, bonded flag, expiry and the consent inside against the
    line preview and `consent.json` (rule 4) before you show it.
@@ -364,8 +406,9 @@ one-at-a-time slot until it is used or expires.
 
 Needs: an open line that is not frozen; no 未按期归还 mark on the agent or owner; the
 current owner is the one who opened the line; the bond is still in place for a bonded
-line; the pool is not paused. The backend checks all of this before quoting and answers
-with a reason code instead of a transaction that would revert.
+line; the pool is not paused (`POOL_PAUSED` otherwise; see Conventions for `paused_until`).
+The backend checks all of this before quoting and answers with a reason code instead of
+a transaction that would revert.
 
 1. Agree with the owner on three things:
    - **amount**: 5–25 USDC per draw, within `line.available_usd`. A 25 USDC line with 22 USDC out
@@ -394,7 +437,7 @@ with a reason code instead of a transaction that would revert.
    amount, the term (the agreed days × 86400), the recipient, and `maxFee` equal to `fee`
    and no more than 1% per 30 days (rule 4). Then show the borrow preview (Output formats)
    and wait for the owner's yes.
-4. Send it with a gas limit of at least `transaction.gas` (1,000,000). Below about 875,000
+4. Send it with a gas limit of at least `transaction.gas` (1,000,000). Below about 869,000
    it reverts with `HookStarved`: gas is spent and nothing is borrowed. Unused gas is not
    charged.
 5. Run `credit-loans --agent-id <agentId> --status active` for the new draw's `loan_id`
@@ -422,7 +465,7 @@ with a reason code instead of a transaction that would revert.
    `[0]` `USDC.approve(pool, due)` (gas 100,000), then `[1]`
    `pool.repay(loanId, agentId, due)` (gas 450,000; 800,000 when the line is frozen or the
    agent was marked 未按期归还, because that repay also notifies the treasury and reverts
-   with `HookStarved` below about 730,000). Rejections: `LOAN_NOT_FOUND`,
+   with `HookStarved` below about 720,000). Rejections: `LOAN_NOT_FOUND`,
    `LOAN_NOT_ACTIVE` (already repaid or marked).
 
    Before the preview, check (rule 4): the approve amount in `transactions[0]` and the
@@ -438,9 +481,9 @@ with a reason code instead of a transaction that would revert.
    - `qualifies_after` null or later than `due_at`: the term is shorter than the
      qualifying hold, so this draw never counts and waiting doesn't help.
    - **`qualifies_after` missing** (older backend): estimate it as `issued_at` + 7 days
-     (the mainnet hold; the draw can count only if `due_at` − `issued_at` is at least 7
-     days). Tell the owner this is an estimate, that test networks use a shorter hold, and
-     that the backend's value is what counts.
+     (the qualifying hold; the draw can count only if `due_at` − `issued_at` is at least 7
+     days). Tell the owner this is an estimate and that the backend's value is what
+     counts.
    - `past_due` and `in_grace`: repay as soon as possible. It is recorded as late (§5).
    - `markable`: the grace period is over and anyone can mark the draw as 未按期归还 now,
      permanently. Repaying still works until someone does: repay immediately.
@@ -454,16 +497,16 @@ with a reason code instead of a transaction that would revert.
 
 **Qualified draws** (spec F-2, §5.3). On-chain, held time is the shorter of the time
 actually held and the term. A draw counts as qualified when held time is at least 7 days.
-The threshold is fixed at borrow time, and test networks use shorter values, so trust the
-backend's `qualifies_after` (borrow quote, `credit-loans` items, repay quote) and the
-quote's `counts_toward_qualified` over the 7-day figure below. In practice:
+The threshold is fixed at borrow time, so trust the backend's `qualifies_after` (borrow
+quote, `credit-loans` items, repay quote) and the quote's `counts_toward_qualified` over
+the 7-day figure below. In practice:
 - a term under 7 days never counts;
 - a draw repaid before day 7 doesn't count, and still costs the full fee;
 - a 7-day term is both qualified and on time only if repaid at the exact due second. One
   second later it still counts, but it is late.
 
-So **recommend a term of at least 8 days, and repay after `qualifies_after` (7 full days
-on mainnet) and before `due_at`.**
+So **recommend a term of at least 8 days, and repay after `qualifies_after` (7 full days)
+and before `due_at`.**
 
 **Late (repaid after `due_at`).** The draw still counts as qualified on-chain, but it is
 recorded as late, with three effects:
@@ -517,10 +560,9 @@ The facts below follow Binance's own skill docs (binance/binance-skills-hub,
 
 1. `baw` is installed (`npm install -g @binance/agentic-wallet`) and signed in
    (`baw auth signin --json`, the owner approves in the Binance App, then `baw auth verify`).
-2. **The chain is supported:** `baw wallet chains --json` lists the transaction's
-   `chain_id`. BSC mainnet is `56`. Binance's own example list has no BSC testnet (`97`): if
-   `97` is missing, `baw` cannot sign or send there: tell the owner, and on the testnet use
-   another wallet (see "Other wallets" at the end of this section).
+2. **The chain is supported:** `baw wallet chains --json` lists BSC mainnet, `56`. If it
+   doesn't, `baw` cannot sign or send there: tell the owner, and use another wallet (see
+   "Other wallets" at the end of this section).
 3. **Developer mode is on:** `baw wallet settings --json` shows `devMode.enabled: true`. It
    can only be turned on in the Binance App, never through `baw`: Agentic Wallet management
    page → Settings (top-right icon) → **Developer Mode** → read and confirm the risk
@@ -531,13 +573,18 @@ The facts below follow Binance's own skill docs (binance/binance-skills-hub,
    the `--from` of every call and the signer of the consent, and must equal the consent's
    `owner`.
 
-For the bond-free lane the owner's Binance Agent ID must have been held for 7 days (A-1).
-`baw wallet agent-id --json` shows whether the wallet has one; a new one is claimed in
-the Binance App (Web3 wallet → Agent ID) and qualifies 7 days later.
+For a line without a bond, the address that owns the agent must have held its own Binance
+Agent ID for 7 days: to use the Agentic Wallet's Agent ID, the wallet must own the agent
+NFT itself. `baw wallet agent-id --json` shows whether the wallet has one; a new one is
+claimed in the Binance App (Web3 wallet → Agent ID) and counts 7 days later.
+`credit-eligibility` → `missing` lists what is still open (`NO_AGENT_ID`,
+`AGENT_ID_TOO_NEW` and the rest; §2 step 1).
 
 Every action is **preview, then the owner confirms, then execute**: run `preview`, show the
 parsed operation and its risks, and run `execute` (it takes the preview's `requestId`) only
-after the owner's yes.
+after the owner's yes. A preview expires within a minute or two (`351806`): if the yes
+comes later, preview again with the same values and execute the new `requestId`; if the
+new preview differs in anything, show it and ask again.
 
 | Action | Command (spec §9.5) |
 |---|---|
@@ -562,8 +609,8 @@ MSG=$(python3 -c 'import json,sys; print(json.dumps({"method":"eth_signTypedData
 - **Pass `--gasLimit` with the transaction's `gas` on every preview, and tell the owner why.**
   The pool keeps about 317,000 gas in reserve before it asks and notifies the treasury
   (`HOOK_GAS × 64/63 + HOOK_OVERHEAD` in `PoolLib.sol`), so
-  a borrow needs a limit of at least about 875,000 (the API gives 1,000,000) and a repay of
-  a frozen or marked line about 730,000 (the API gives 800,000). A wallet's own estimate of
+  a borrow needs a limit of at least about 869,000 (the API gives 1,000,000) and a repay of
+  a frozen or marked line about 720,000 (the API gives 800,000). A wallet's own estimate of
   the gas actually used plus a margin falls short and the transaction reverts. `--gasLimit`
   is a cap, not extra spend: the preview simulates with it, and the same value goes on
   chain. It goes on `preview` only; `execute` reuses it.
@@ -571,11 +618,18 @@ MSG=$(python3 -c 'import json,sys; print(json.dumps({"method":"eth_signTypedData
   transaction ran out of gas, the limit was below the transaction's `gas`. `351803` means
   Binance's risk control blocked the contract: stop and tell the owner, never work around
   it. `351802` / `351804`: developer mode expired / the balance is above its cap (step 3).
+  `351806`: the preview has expired (after a minute or two), or the `requestId` is unknown
+  (for example a placeholder copied as is): preview again, and execute right after the
+  owner's yes.
 - Keep only a small balance in the Agentic Wallet while developer mode is on, and suggest
   turning it off when the owner is done.
-- Not yet confirmed with Binance: whether an Agentic Wallet can hold and transfer ERC-8004
-  identity NFTs, whether contract calls have a daily limit, and whether auto-sign covers
-  contract calls. Don't rely on auto-sign.
+- Confirmed on BSC mainnet with a real Agentic Wallet: it can hold an ERC-8004 agent NFT
+  (an agent registered from the wallet is minted into it), and with developer mode on,
+  auto-sign covers contract calls and the consent signature: `execute` goes through and
+  the Binance App asks nothing. So the owner's yes in this conversation is the only check
+  before each `execute` (rule 5). Not yet confirmed: sending an agent NFT out of an
+  Agentic Wallet, and whether contract calls count against developer mode's daily limit
+  (`devMode.dailyLimit` in `baw wallet settings`).
 - An Agentic Wallet can be the agent's delegate when the NFT stays in another wallet: the
   owner sends `credit-delegate --delegate <Agentic Wallet address>` from the NFT's wallet,
   then the Agentic Wallet can borrow. Safety rule 1 still requires the owner's yes for
@@ -598,7 +652,7 @@ Every rejection has `reason` and `next_step`.
 | `OWNER_LIFETIME_LIMIT` | `not_available` | This owner has reached the number of agents that can get a line |
 | `LINE_OPENED_THIS_EPOCH` | `retry_at` | This owner already opened a line for this agent in the current budget period; it can apply for this agent again from `retry_at` (the next period) |
 | `BLOCKED` | `not_available` | Not available for this agent (no details) |
-| `POOL_PAUSED` | `retry_later` | The pool is paused; try later |
+| `POOL_PAUSED` | `retry_later` | The pool is paused: no new line and no draw until the pause ends (`paused_until`, see Conventions); repaying and leaving still work, and due dates keep running |
 | `TREASURY_FULL` | `retry_later` | Temporarily unavailable; try later |
 | `EPOCH_FULL` | `retry_at` | This period's budget for new lines is used up; try after `retry_at` |
 | `NEED_BOND` | `deposit_bond` | The line needs a 5 USDC bond; `bond_transactions` is attached (§2 step 2) |
@@ -782,5 +836,12 @@ In English, keep the same structure and use the English column of the wording ta
   (GET) and `/agent/credit/line` (POST) with the same base as every other command. The
   public gateway serves them as `/agent/api/credit/...`, and with a gateway base
   (`https://www.agent.bas.io/agent/api`) `scan.py` requests them there.
+- `scan.py` has no command for the backend's `GET /agent/credit/pool` (network-wide
+  totals). Its `paused` (boolean) and `paused_until` (Unix seconds, or null when not
+  paused) are read live from the chain: while the pool is paused, no line opens and no
+  draw goes out (`POOL_PAUSED`), but repaying and leaving still work. To read them, GET
+  the route as the paths above map it (public gateway:
+  `https://www.agent.bas.io/agent/api/credit/pool`; backend root:
+  `http://<host>:<port>/agent/credit/pool`) and read `data.paused` / `data.paused_until`.
 - Unrelated to `scan.py agent` (`/agent/identity/credits`), which is the 8183 and feedback
   profile.

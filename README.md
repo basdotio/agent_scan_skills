@@ -64,6 +64,18 @@ Each subcommand calls the backend, unwraps the `{code,status,msg,data}` envelope
 prints `data` as JSON. On error it prints to stderr and exits non-zero. Run
 `python3 scan.py --help` or `python3 scan.py <cmd> --help` for all flags.
 
+Timeouts use two units:
+
+| Setting | Unit | Default |
+|---------|------|---------|
+| `--timeout` (flag) | seconds | — (wins over the variable) |
+| `AGENT_SCAN_TIMEOUT` (environment) | **milliseconds**, as the Agent Scan MCP server reads it | `15000` (15 s) |
+
+So one export serves both the MCP server and `scan.py`: `export AGENT_SCAN_TIMEOUT=60000`
+is 60 s for each. A value that is not a positive number of milliseconds stops `scan.py`
+with exit 1. A timeout prints `error: backend timed out on ...` and exits 1 on every
+supported Python, 3.9 included.
+
 The `credit-*` subcommands differ in three ways:
 - A business rejection (`code` 1 with `data.reason`) prints
   `{"ok": false, "reason": "<CODE>", "next_step": "<step>", "data": {...}}` to stdout and
@@ -72,8 +84,9 @@ The `credit-*` subcommands differ in three ways:
   `credit-eligibility` with `status: need_bond` is not a rejection (exit 0).
 - `--amount` is in USDC and is sent as an 18-decimal minimal-unit string. `credit-check`
   drops `score_onchain` (BAS Credit does not show a score as a number).
-- `credit-eligibility` and `credit-line` wait at least 60 s: the backend may re-check the
-  agent with the Doctor on the spot, which it caps at about 45 s (`--timeout` overrides).
+- `credit-eligibility` and `credit-line` wait at least 60 s whatever `AGENT_SCAN_TIMEOUT`
+  says: the backend may re-check the agent with the Doctor on the spot, which it caps at
+  about 45 s. Only `--timeout` (seconds) sets them lower.
 
 ### Subcommand → backend endpoint
 
@@ -100,7 +113,8 @@ Paths are backend routes (`server/api/router.go` registers `agent/...`), called 
 same base as every other command. The public gateway serves them under `/agent/api/...`
 (so the backend's API document writes the credit routes as `/agent/api/credit/...`);
 with a gateway base `scan.py` requests them there, as in the table above. The
-backend also has `GET /agent/credit/pool` (site-wide totals); no subcommand uses it. A
+backend also has `GET /agent/credit/pool` (site-wide totals, and `paused` /
+`paused_until`: whether the pool is paused and until when); no subcommand uses it. A
 backend without the credit routes answers HTTP 404; one that has them but is not
 configured rejects every credit call with `CREDIT_UNAVAILABLE`.
 
