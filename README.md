@@ -21,7 +21,8 @@ server and these skills are two separate ways to consume the same backend.
 ## Shared CLI — `scan.py`
 
 All skills call `scan.py`, which sits at the root of this repo. It needs only `python3`
-(no pip install).
+(no pip install) and the two files next to it: `credit_tx.py` (checks every BAS Credit
+transaction and consent) and `scan_http.py`. Keep them together.
 
 ```bash
 export AGENT_SCAN_API_BASE=https://www.agent.bas.io/agent/api   # required (or pass --base)
@@ -42,7 +43,7 @@ python3 scan.py credit-loans --agent-id 12345 --status active
 python3 scan.py credit-eligibility --agent-id 12345
 python3 scan.py credit-line --agent-id 12345 --consent-file consent.json --consent-sig 0x<sig>
 python3 scan.py credit-borrow --agent-id 12345 --amount 5 --term-days 14 --to 0x<recipient>
-python3 scan.py credit-repay --loan-id 7
+python3 scan.py credit-repay --loan-id 7 --agent-id 12345   # refused if draw 7 is another agent's
 python3 scan.py credit-delegate --agent-id 12345 --delegate 0x<hot wallet>   # or --clear
 python3 scan.py credit-leave --agent-id 12345
 ```
@@ -76,7 +77,16 @@ is 60 s for each. A value that is not a positive number of milliseconds stops `s
 with exit 1. A timeout prints `error: backend timed out on ...` and exits 1 on every
 supported Python, 3.9 included.
 
-The `credit-*` subcommands differ in three ways:
+Answers are taken only from the server in the base URL: a redirect to another host, port or
+scheme is refused, and a plain `http://` base on another machine prints a warning.
+
+The `credit-*` subcommands differ in four ways:
+- Every unsigned transaction and consent is checked before it is printed: BSC mainnet, the
+  pinned BAS Credit contracts, no BNB attached, the right function, and every argument
+  equal to what the command asked for. Each `*_usd` has to equal the amount beside it, and
+  anything elsewhere in the answer that looks like a transaction or a signing request is
+  refused. If anything differs, nothing goes to stdout, stderr starts with
+  `error: UNSAFE RESPONSE` and the exit code is **4**: don't sign or send anything.
 - A business rejection (`code` 1 with `data.reason`) prints
   `{"ok": false, "reason": "<CODE>", "next_step": "<step>", "data": {...}}` to stdout and
   exits **3**, because the reason code and what comes with it (`retry_at`,
@@ -132,23 +142,30 @@ skills directory on its own; the skills find `scan.py` through `AGENT_SCAN_SKILL
    ```bash
    git clone https://github.com/basdotio/agent_scan_skills.git ~/agent_scan_skills
    ```
-2. Add to your shell profile (e.g. `~/.zshrc`), then restart your agent client so its
-   shell sees them:
+2. Set the two variables in the terminal you are using now, so step 3 can use them:
    ```bash
-   export AGENT_SCAN_SKILLS_DIR="$HOME/agent_scan_skills"            # the clone; scan.py is here
-   export AGENT_SCAN_API_BASE=https://www.agent.bas.io/agent/api     # public gateway
-   # self-hosted backend: export AGENT_SCAN_API_BASE=http://<host>:<port>   (its root)
+   export AGENT_SCAN_SKILLS_DIR="$HOME/agent_scan_skills"
+   export AGENT_SCAN_API_BASE=https://www.agent.bas.io/agent/api
    ```
+   The first is the clone, where `scan.py` is; the second is the public gateway (for a
+   self-hosted backend, its root: `http://<host>:<port>`).
+   Add the same lines to your shell profile (e.g. `~/.zshrc`) too, then restart your agent
+   client so its shell sees them.
 3. Link each skill you want into the skills directory. Links follow `git pull`:
    ```bash
    mkdir -p ~/.claude/skills
    for s in find-agent vet-agent ecosystem-report investigate-jobs credit; do
-     ln -sfn "$AGENT_SCAN_SKILLS_DIR/$s" ~/.claude/skills/"$s"
+     src="${AGENT_SCAN_SKILLS_DIR:?set it first (step 2)}/$s"; dst=~/.claude/skills/"$s"
+     if [ ! -f "$src/SKILL.md" ]; then echo "missing: $src"
+     elif [ -e "$dst" ] && [ ! -L "$dst" ]; then echo "skipped: $dst is a folder, not a link; move it away and run this again"
+     else ln -sfn "$src" "$dst" && echo "linked: $dst"; fi
    done
    ```
+   `skipped` means an earlier copy of that skill is there. It would keep running the old
+   version, so move it out of the skills directory and run the loop again.
    For one project only, link into `<project>/.claude/skills/` instead. Copying a skill
-   folder (`cp -R "$AGENT_SCAN_SKILLS_DIR/credit" ~/.claude/skills/`) also works, as long as
-   `AGENT_SCAN_SKILLS_DIR` is set; copy it again after you update the clone.
+   folder also works, as long as `AGENT_SCAN_SKILLS_DIR` is set; after you update the clone,
+   delete the copy and copy it again. Links need neither.
 4. Check: `python3 "$AGENT_SCAN_SKILLS_DIR/scan.py" leaderboard --page-size 1` prints JSON,
    and `/skills` in Claude Code lists the skills you linked.
 

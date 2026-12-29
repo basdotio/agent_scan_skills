@@ -15,6 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
+import credit_fixtures as fx
+
 SCAN_PATH = Path(__file__).resolve().parent.parent / "scan.py"
 PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
 DELEGATE = "0x000000000000000000000000000000000000dEaD"
@@ -25,7 +27,8 @@ POOL = "0x1DE1b539c6503113F5DdAB5E25F80DED9E77D4B5"   # CreditPool proxy, BSC ma
 DELEGATE_QUOTE = {
     "agent_id": "3072", "owner": OWNER, "current_delegate": "", "delegate": DELEGATE, "clears": False,
     "sender": "owner",
-    "transaction": {"chain_id": "56", "to": POOL, "data": "0x94dcf2e6", "value": "0", "gas": 150000,
+    "transaction": {"chain_id": "56", "to": POOL, "data": fx.call("0x94dcf2e6", "3072", DELEGATE),
+                    "value": "0", "gas": 150000,
                     "description": "Set the agent's delegate (owner only)"},
 }
 LEAVE_QUOTE = {
@@ -34,7 +37,7 @@ LEAVE_QUOTE = {
     "bond": {"depositor": OWNER, "amount": "5000000000000000000", "amount_usd": "5",
              "releasable_after": 1796324003},
     "sender": "owner or delegate",
-    "transaction": {"chain_id": "56", "to": POOL, "data": "0x67dfd4c9", "value": "0", "gas": 600000,
+    "transaction": {"chain_id": "56", "to": POOL, "data": fx.call("0x67dfd4c9", "3072"), "value": "0", "gas": 600000,
                     "description": "Leave the line, handing it back to the sponsor (owner or delegate sends)"},
 }
 
@@ -93,7 +96,7 @@ class CreditControllerCommands(unittest.TestCase):
 
     def test_clear_sends_the_zero_address(self):
         code, _, err = self.run_scan(["credit-delegate", "--agent-id", "3072", "--clear"],
-                                     self.ok({**DELEGATE_QUOTE, "delegate": ZERO, "clears": True}))
+                                     self.ok(fx.delegate(ZERO, "3072")))
         self.assertEqual(code, 0, err)
         self.assertEqual(self.server.seen, [("/agent/credit/tx/delegate", {"agent_id": "3072", "delegate": ZERO})])
 

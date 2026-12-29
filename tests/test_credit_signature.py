@@ -19,14 +19,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import credit_fixtures as fx
+
 SCAN_PATH = Path(__file__).resolve().parent.parent / "scan.py"
 PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
-OWNER = "0x2222222222222222222222222222222222222222"
-CONSENT = {"message": {"agentId": "12345", "sponsorId": "1", "owner": OWNER,
-                       "maxPremiumBps": "0", "nonce": "0", "deadline": "1764503600"}}
+CONSENT = fx.consent()
 R = "11" * 32
 S = "22" * 32  # well below n/2: scan.py does not touch s either way
-LINE_OK = {"code": 0, "status": "success", "msg": "", "data": {"agent_id": "12345", "status": "ready"}}
+LINE_OK = {"code": 0, "status": "success", "msg": "", "data": fx.line()}
 
 
 class _Backend(BaseHTTPRequestHandler):

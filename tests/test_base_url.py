@@ -18,12 +18,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+import credit_fixtures as fx
+
 SCAN_PATH = Path(__file__).resolve().parent.parent / "scan.py"
 GATEWAY_PREFIX = "/agent/api"
 PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
 WALLET = "0x2222222222222222222222222222222222222222"
-CONSENT = {"message": {"agentId": "12345", "sponsorId": "1", "owner": WALLET,
-                       "maxPremiumBps": "0", "nonce": "0", "deadline": "1764503600"}}
+CONTRACT = "0x3333333333333333333333333333333333333333"
+CONSENT = fx.consent()
+# Routes whose answer carries a transaction, which scan.py checks; every other route gets {}.
+ANSWERS = {
+    "/agent/credit/eligibility": fx.eligibility,
+    "/agent/credit/line": fx.line,
+    "/agent/credit/tx/borrow": lambda: fx.borrow(to=WALLET),
+    "/agent/credit/tx/repay": fx.repay,
+    "/agent/credit/tx/delegate": lambda: fx.delegate(WALLET),
+    "/agent/credit/tx/leave": fx.leave,
+}
 
 # Every subcommand -> (extra args, backend routes it calls, in order).
 # "{consent}" is replaced with a consent file path at run time.
@@ -34,7 +45,7 @@ COMMANDS: Dict[str, Tuple[List[str], List[str]]] = {
     "commerce": (["--uid", "86512", "--stats"],
                  ["/agent/identity/commerce/scores", "/agent/identity/commerce/stats"]),
     "jobs": (["--chain", "56"], ["/agent/commerce/jobs"]),
-    "job": (["--chain", "56", "--contract", "0xabc", "--job-id", "1"], ["/agent/commerce/jobs/detail"]),
+    "job": (["--chain", "56", "--contract", CONTRACT, "--job-id", "1"], ["/agent/commerce/jobs/detail"]),
     "leaderboard": (["--ecosystem"], ["/agent/leaderboard/scores", "/agent/leaderboard"]),
     "credit-check": (["--agent-id", "12345"], ["/agent/credit/check"]),
     "credit-loans": (["--agent-id", "12345", "--status", "active"], ["/agent/credit/loans"]),
@@ -52,6 +63,7 @@ BACKEND_ROUTES = {r for _, routes in [*COMMANDS.values(), SEMANTIC_SEARCH] for r
 
 
 def load_scan():
+    sys.path.insert(0, str(SCAN_PATH.parent))  # credit_tx.py and scan_http.py, as when run directly
     spec = importlib.util.spec_from_file_location("scan", SCAN_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -86,7 +98,8 @@ class _GatewayAndBackend(BaseHTTPRequestHandler):
             self.send_response(404)
             self.end_headers()
             return
-        raw = json.dumps({"code": 0, "status": "success", "msg": "", "data": {}}).encode()
+        data = ANSWERS.get(self._route(path), dict)()
+        raw = json.dumps({"code": 0, "status": "success", "msg": "", "data": data}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.end_headers()

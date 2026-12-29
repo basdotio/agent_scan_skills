@@ -27,6 +27,7 @@ RUN_LIMIT = 20      # seconds: a run that reads the env var as seconds would han
 
 
 def load_scan():
+    sys.path.insert(0, str(SCAN_PATH.parent))  # credit_tx.py and scan_http.py, as when run directly
     spec = importlib.util.spec_from_file_location("scan", SCAN_PATH)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -77,7 +78,7 @@ class ReadTimeoutTest(unittest.TestCase):
     def test_socket_timeout_exits_1_with_message(self):
         # socket.timeout is what Python 3.9 raises; from 3.10 it is TimeoutError itself.
         err = io.StringIO()
-        with mock.patch.object(scan.urllib.request, "urlopen", side_effect=socket.timeout("timed out")):
+        with mock.patch.object(scan, "open_url", side_effect=socket.timeout("timed out")):
             with redirect_stderr(err), self.assertRaises(SystemExit) as cm:
                 scan._request("http://127.0.0.1:1", "GET", "/agent/leaderboard", 1.0)
         self.assertEqual(cm.exception.code, 1)
@@ -85,7 +86,7 @@ class ReadTimeoutTest(unittest.TestCase):
 
     def test_timeout_error_exits_1_with_message(self):
         err = io.StringIO()
-        with mock.patch.object(scan.urllib.request, "urlopen", side_effect=TimeoutError("timed out")):
+        with mock.patch.object(scan, "open_url", side_effect=TimeoutError("timed out")):
             with redirect_stderr(err), self.assertRaises(SystemExit) as cm:
                 scan._request("http://127.0.0.1:1", "GET", "/agent/leaderboard", 1.0)
         self.assertEqual(cm.exception.code, 1)
