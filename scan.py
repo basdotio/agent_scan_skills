@@ -30,7 +30,8 @@ Examples:
 The credit-* subcommands (BAS Credit) never sign or send anything: the backend
 returns unsigned transactions and the owner's wallet signs and broadcasts them.
 A business rejection prints {"ok": false, "reason", "next_step", "data"} and
-exits 3.
+exits 3. Every transaction and consent is checked first (credit_tx.py): if one is
+not what was asked for, nothing is printed to stdout and the exit code is 4.
 """
 import argparse
 import json
@@ -44,7 +45,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from decimal import Decimal, InvalidOperation, localcontext
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
+
+import credit_tx                    # both sit next to this file in the clone
+from scan_http import is_unprotected, open_url
 
 
 def fail(msg):
@@ -123,7 +127,7 @@ def _request(base: str, method: str, path: str, timeout: float,
 
     req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with open_url(req, timeout) as resp:
             raw = resp.read().decode("utf-8")
     except urllib.error.HTTPError as e:
         fail(f"backend HTTP {e.code} on {method} {path}")
@@ -336,6 +340,7 @@ def cmd_leaderboard(a):
 
 CREDIT_PATH = "/agent/credit"
 CREDIT_REJECTED_EXIT = 3          # business rejection: code 1 with data.reason
+CREDIT_UNSAFE_EXIT = 4            # a transaction or consent is not what was asked for
 # eligibility/line may run a Doctor re-check on the spot, which the backend caps
 # at about 45 s; 60 s covers that plus the rest of the review and the network.
 CREDIT_SLOW_TIMEOUT = 60.0
@@ -343,7 +348,6 @@ U_DECIMALS = 18                   # USDC on BSC has 18 decimals
 LOAN_STATUSES = ("active", "repaid", "defaulted")
 LOANS_MAX_PAGE_SIZE = 100         # backend caps page_size at 100
 AI_NAME_MAX_LEN = 128             # backend limit for check?name= (without ".ai")
-CONSENT_FIELDS = ("agentId", "sponsorId", "owner", "maxPremiumBps", "nonce", "deadline")
 
 _UINT_RE = re.compile(r"[0-9]+")
 _ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
@@ -351,13 +355,27 @@ ZERO_ADDRESS = "0x" + "0" * 40      # credit-delegate --clear: pool.setDelegate(
 _HEX_BYTES_RE = re.compile(r"0x(?:[0-9a-fA-F]{2})+")
 
 
+def _verify(check: Callable[[Dict[str, Any]], None], data: Any, where: str) -> None:
+    """Run a credit_tx check; on a mismatch print nothing the wallet could use and exit 4."""
+    try:
+        if not isinstance(data, dict):
+            raise credit_tx.Mismatch("the response is not an object")
+        check(data)
+    except credit_tx.Mismatch as e:
+        print(f"error: UNSAFE RESPONSE, nothing to sign or send: {where}: {e}", file=sys.stderr)
+        sys.exit(CREDIT_UNSAFE_EXIT)
+
+
 def call_credit(base: str, method: str, path: str, timeout: float,
-                query: Optional[Dict[str, Any]] = None, body: Any = None) -> Any:
+                query: Optional[Dict[str, Any]] = None, body: Any = None,
+                check: Callable[[Dict[str, Any]], None] = credit_tx.check_none,
+                check_rejected: Callable[[Dict[str, Any]], None] = credit_tx.check_none) -> Any:
     """Call a credit endpoint; return `data`, or report a business rejection and exit.
 
     A rejection is `code: 1` with `data.reason` and `data.next_step`; some carry
     more (`retry_at`, `bond_transactions`, or the pending `transaction` for
-    INVITE_PENDING), so the caller needs `data`. Prints
+    INVITE_PENDING), so the caller needs `data`. `check` and `check_rejected` vet
+    the transactions either answer carries, before anything is printed. Prints
     {"ok": false, "reason": ..., "next_step": ..., "data": {...}} to stdout and
     exits 3. A failure without `data` ("Internal Error") behaves like every other
     command: stderr, exit 1.
@@ -365,12 +383,13 @@ def call_credit(base: str, method: str, path: str, timeout: float,
     env = _request(base, method, CREDIT_PATH + path, timeout, query, body)
     if not isinstance(env, dict):
         fail(f"backend returned an unexpected envelope on {method} {CREDIT_PATH + path}")
-    if env.get("code") == 0:
-        return env.get("data", {})
-
     data = env.get("data")
+    if env.get("code") == 0:
+        _verify(check, data, path)
+        return data
     if not isinstance(data, dict) or not data:
         fail(f"backend rejected {method} {CREDIT_PATH + path}: {env.get('msg') or '(no msg)'}")
+    _verify(check_rejected, data, path)
     print(f"error: backend rejected {method} {CREDIT_PATH + path}: "
           f"{data.get('reason') or env.get('msg') or '(no reason)'}", file=sys.stderr)
     emit({"ok": False, "reason": data.get("reason"), "next_step": data.get("next_step"), "data": data})
@@ -391,39 +410,6 @@ def _without_score(value: Any) -> Any:
     return value
 
 
-def _load_consent(path: str, agent_id: str) -> Dict[str, Any]:
-    """Read the `consent` object from credit-eligibility (file path or '-').
-
-    The backend accepts the whole EIP-712 typed data (it reads `message`) or the
-    message alone. Checks the six message fields and the agentId locally so a
-    wrong file fails before the request; everything else is the backend's job.
-    """
-    try:
-        if path == "-":
-            raw = sys.stdin.read()
-        else:
-            with open(path, encoding="utf-8") as fh:
-                raw = fh.read()
-    except OSError as e:
-        fail(f"cannot read consent file {path}: {e.strerror or e}")
-    try:
-        consent = json.loads(raw)
-    except json.JSONDecodeError:
-        fail("consent file is not valid JSON")
-    if not isinstance(consent, dict) or not consent:
-        fail("consent must be a JSON object: the `consent` returned by credit-eligibility, unmodified")
-    message = consent.get("message", consent)
-    if not isinstance(message, dict):
-        fail("consent.message must be a JSON object")
-    missing = [k for k in CONSENT_FIELDS if message.get(k) in (None, "")]
-    if missing:
-        fail(f"consent is missing {', '.join(missing)}: save the `consent` object from "
-             "credit-eligibility, not the whole response")
-    if str(message["agentId"]).strip() != agent_id:
-        fail(f"consent is for agentId {message['agentId']}, not {agent_id}")
-    return consent
-
-
 # argparse `type=` validators: fail fast with a clear message, before any request.
 
 def _uint_id(value: str) -> str:
@@ -437,6 +423,13 @@ def _address(value: str) -> str:
     v = value.strip()
     if not _ADDRESS_RE.fullmatch(v):
         raise argparse.ArgumentTypeError(f"expected a 0x-prefixed 20-byte address, got {value!r}")
+    return v
+
+
+def _chain_id(value: str) -> str:
+    v = value.strip()
+    if not _UINT_RE.fullmatch(v):
+        raise argparse.ArgumentTypeError(f"expected a chain id such as 56, got {value!r}")
     return v
 
 
@@ -564,7 +557,8 @@ def cmd_credit_loans(a):
 
 def cmd_credit_eligibility(a):
     """GET /agent/credit/eligibility: status ready / need_bond (exit 0) or rejected (exit 3)."""
-    emit(call_credit(a.base, "GET", "/eligibility", a.timeout, query={"agent_id": a.agent_id}))
+    emit(call_credit(a.base, "GET", "/eligibility", a.timeout, query={"agent_id": a.agent_id},
+                     check=lambda d: credit_tx.check_eligibility(d, a.agent_id)))
 
 
 def cmd_credit_line(a):
@@ -574,24 +568,28 @@ def cmd_credit_line(a):
     except ValueError as e:
         print(f"error: --consent-sig: {e}", file=sys.stderr)
         sys.exit(2)
-    body = {
-        "agent_id": a.agent_id,
-        "consent": _load_consent(a.consent_file, a.agent_id),
-        "consent_sig": sig,
-    }
-    emit(call_credit(a.base, "POST", "/line", a.timeout, body=body))
+    try:
+        consent = credit_tx.load_consent(a.consent_file, a.agent_id)
+    except credit_tx.Mismatch as e:
+        fail(str(e))
+    body = {"agent_id": a.agent_id, "consent": consent, "consent_sig": sig}
+    emit(call_credit(
+        a.base, "POST", "/line", a.timeout, body=body,
+        check=lambda d: credit_tx.check_line(d, a.agent_id, consent, required=True),
+        check_rejected=lambda d: credit_tx.check_line(d, a.agent_id, consent, required=False)))
 
 
 def cmd_credit_borrow(a):
     """GET /agent/credit/tx/borrow: quote + transaction; `amount` goes in minimal units."""
     emit(call_credit(a.base, "GET", "/tx/borrow", a.timeout, query={
         "agent_id": a.agent_id, "amount": a.amount, "term_days": a.term_days, "to": a.to,
-    }))
+    }, check=lambda d: credit_tx.check_borrow(d, a.agent_id, a.amount, a.term_days, a.to)))
 
 
 def cmd_credit_repay(a):
     """GET /agent/credit/tx/repay: amount due, qualifies_after + transactions [approve, repay]."""
-    emit(call_credit(a.base, "GET", "/tx/repay", a.timeout, query={"loan_id": a.loan_id}))
+    emit(call_credit(a.base, "GET", "/tx/repay", a.timeout, query={"loan_id": a.loan_id},
+                     check=lambda d: credit_tx.check_repay(d, a.loan_id, a.agent_id)))
 
 
 def cmd_credit_delegate(a):
@@ -599,12 +597,13 @@ def cmd_credit_delegate(a):
     delegate = ZERO_ADDRESS if a.clear else a.delegate
     emit(call_credit(a.base, "GET", "/tx/delegate", a.timeout, query={
         "agent_id": a.agent_id, "delegate": delegate,
-    }))
+    }, check=lambda d: credit_tx.check_delegate(d, a.agent_id, delegate)))
 
 
 def cmd_credit_leave(a):
     """GET /agent/credit/tx/leave: line handed back, bond refund time + unsigned pool.leave."""
-    emit(call_credit(a.base, "GET", "/tx/leave", a.timeout, query={"agent_id": a.agent_id}))
+    emit(call_credit(a.base, "GET", "/tx/leave", a.timeout, query={"agent_id": a.agent_id},
+                     check=lambda d: credit_tx.check_leave(d, a.agent_id)))
 
 
 def add_credit_parsers(sub, common):
@@ -660,6 +659,8 @@ def add_credit_parsers(sub, common):
                        help="amount due, qualifies_after + unsigned approve and pool.repay transactions")
     s.add_argument("--loan-id", dest="loan_id", type=_uint_id, required=True,
                    help="loan_id from credit-loans --status active")
+    s.add_argument("--agent-id", dest="agent_id", type=_uint_id,
+                   help="the agent you mean to repay for; refused if the draw is another agent's")
     s.set_defaults(func=cmd_credit_repay)
 
     s = sub.add_parser("credit-delegate", parents=[common],
@@ -726,19 +727,19 @@ def build_parser():
 
     s = sub.add_parser("commerce", parents=[common], help="agent commerce scores (+ optional stats)")
     s.add_argument("--uid", type=int, required=True)
-    s.add_argument("--chain")
-    s.add_argument("--contract")
+    s.add_argument("--chain", type=_chain_id)
+    s.add_argument("--contract", type=_address)
     s.add_argument("--stats", action="store_true")
     s.set_defaults(func=cmd_commerce)
 
     s = sub.add_parser("jobs", parents=[common], help="browse/filter commerce jobs")
-    s.add_argument("--chain")
-    s.add_argument("--contract")
+    s.add_argument("--chain", type=_chain_id)
+    s.add_argument("--contract", type=_address)
     s.add_argument("--status",
                    choices=["open", "funded", "submitted", "completed", "rejected", "expired"])
     s.add_argument("--role", choices=["provider", "client", "evaluator"])
     s.add_argument("--uid", type=int)
-    s.add_argument("--counterparty")
+    s.add_argument("--counterparty", type=_address)
     s.add_argument("--min-budget-usd", dest="min_budget_usd", type=float)
     s.add_argument("--max-budget-usd", dest="max_budget_usd", type=float)
     s.add_argument("--sort-by", dest="sort_by",
@@ -749,8 +750,8 @@ def build_parser():
     s.set_defaults(func=cmd_jobs)
 
     s = sub.add_parser("job", parents=[common], help="single job detail + settlement timeline")
-    s.add_argument("--chain", required=True)
-    s.add_argument("--contract", required=True)
+    s.add_argument("--chain", type=_chain_id, required=True)
+    s.add_argument("--contract", type=_address, required=True)
     s.add_argument("--job-id", dest="job_id", type=int, required=True)
     s.set_defaults(func=cmd_job)
 
@@ -778,6 +779,9 @@ def main():
             or base_parts.query or base_parts.fragment):
         fail(f"backend base URL must be an http(s) URL without ?query or #fragment, such as "
              f"https://www.agent.bas.io/agent/api; got {args.base!r}")
+    if is_unprotected(args.base):
+        print(f"warning: {args.base} is plain http to another machine: anyone on the network path can read "
+              "or change the answers; use https", file=sys.stderr)
     # Slow credit endpoints set `min_timeout`; an explicit --timeout still wins.
     try:
         args.timeout = resolve_timeout(getattr(args, "timeout", None), os.environ.get(TIMEOUT_ENV),
