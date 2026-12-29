@@ -9,6 +9,7 @@ import json
 import re
 import sys
 import time
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 # BAS Credit on BSC mainnet, the only deployment (credit/SKILL.md, "Contracts").
@@ -29,6 +30,10 @@ MAX_DUE = 25 * UNIT * 105 // 100
 MAX_INVITE_SECONDS = 3600                # the treasury rejects an expiry further ahead
 CLOCK_SKEW_SECONDS = 120
 MAX_GAS = 5_000_000
+# Measured minimums (HookStarved below them, gas spent for nothing); the rest is a sanity floor.
+MIN_GAS_BORROW, MIN_GAS_DELEGATE, MIN_GAS_LEAVE = 900_000, 100_000, 450_000
+MIN_GAS = 60_000
+DUE_AT_TOLERANCE_SECONDS = 3600          # due_at is an estimate from the backend's clock
 
 APPROVE, DEPOSIT, BORROW = "0x095ea7b3", "0xb6b55f25", "0x1a29492b"
 REPAY, FIRST_LINE = "0x895a7485", "0x23bbfe96"
@@ -36,6 +41,10 @@ SET_DELEGATE, LEAVE = "0x94dcf2e6", "0x67dfd4c9"
 FIRST_LINE_WORDS = 12                    # fixed part; two `bytes` follow it
 
 TX_KEYS = ("transaction", "transactions", "bond_transactions")
+TX_FIELDS = ("chain_id", "to", "data", "value", "gas", "description")
+# What a transaction or a signing request looks like, wherever it is and whatever it is called.
+CALL_PARTS = {"data", "input", "inputdata", "calldata", "value", "gas", "gaslimit"}
+SIGNING_PARTS = {"primarytype", "verifyingcontract", "typeddata", "eip712"}
 CONSENT_FIELDS = ("agentId", "sponsorId", "owner", "maxPremiumBps", "nonce", "deadline")
 CONSENT_DOMAIN = {"name": "BAS Credit", "version": "1", "chainId": 56, "verifyingContract": POOL}
 CONSENT_TYPES = {
@@ -48,6 +57,7 @@ CONSENT_TYPES = {
 _UINT_RE = re.compile(r"[0-9]{1,78}")
 _ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 _DATA_RE = re.compile(r"0x[0-9a-fA-F]+")
+_CALLDATA_RE = re.compile(r"[0-9a-fA-F]{72}")   # selector + one word: longer than any address or hash
 
 
 class Mismatch(ValueError):
@@ -60,6 +70,7 @@ class Step(NamedTuple):
     to: str
     selector: str
     args: Tuple[int, ...]
+    min_gas: int = MIN_GAS
 
 
 def uint(value: Any, what: str) -> int:
@@ -98,19 +109,19 @@ def _words(data: Any, selector: str, what: str) -> List[int]:
     return [int(body[i:i + 64], 16) for i in range(0, len(body), 64)]
 
 
-def _check_envelope(tx: Any, to: str, what: str) -> None:
+def _check_envelope(tx: Any, to: str, what: str, min_gas: int = MIN_GAS) -> None:
     """Everything but `data`: chain, target contract, no BNB attached, a sane gas limit."""
     if not isinstance(tx, dict):
         raise Mismatch(f"{what}: not a transaction")
     _expect(f"{what}: chain_id", str(tx.get("chain_id")), CHAIN_ID)
     _expect_address(f"{what}: to", tx.get("to"), to)
     _expect(f"{what}: value", tx.get("value"), "0")
-    if not 0 < uint(tx.get("gas"), f"{what}: gas") <= MAX_GAS:
-        raise Mismatch(f"{what}: gas is out of range: {tx.get('gas')!r}")
+    if not min_gas <= uint(tx.get("gas"), f"{what}: gas") <= MAX_GAS:
+        raise Mismatch(f"{what}: gas is out of range: {tx.get('gas')!r}, expected {min_gas} to {MAX_GAS}")
 
 
 def _check_step(tx: Any, step: Step) -> None:
-    _check_envelope(tx, step.to, step.what)
+    _check_envelope(tx, step.to, step.what, step.min_gas)
     words = _words(tx["data"] if "data" in tx else None, step.selector, step.what)
     if len(words) != len(step.args):
         raise Mismatch(f"{step.what}: {len(words)} arguments, expected {len(step.args)}")
@@ -126,11 +137,65 @@ def _check_steps(txs: Any, steps: Sequence[Step]) -> None:
         _check_step(tx, step)
 
 
+def _refuse_hidden(value: Any, where: str) -> None:
+    """Nothing to sign or send, at any depth, in a part of the response no check covers."""
+    if isinstance(value, str):
+        if _CALLDATA_RE.search(value):
+            raise Mismatch(f"unexpected transaction data in {where}")
+    elif isinstance(value, list):
+        for item in value:
+            _refuse_hidden(item, where)
+    elif isinstance(value, dict):
+        names = {str(k).lower().replace("_", "") for k, v in value.items() if v is not None}
+        if ("to" in names and names & CALL_PARTS) or names & SIGNING_PARTS:
+            raise Mismatch(f"unexpected transaction or signing request in {where}")
+        for key, item in value.items():
+            _refuse_hidden(str(key), where)
+            _refuse_hidden(item, f"{where}.{key}"[:80])
+
+
+def _check_usd(value: Any, where: str) -> None:
+    """Each `*_usd` beside its amount says the same number: the owner is shown the `_usd` one."""
+    if isinstance(value, list):
+        for item in value:
+            _check_usd(item, where)
+    if not isinstance(value, dict):
+        return
+    for key, shown in value.items():
+        _check_usd(shown, key)
+        amount = value.get(key[:-len("_usd")]) if key.endswith("_usd") else None
+        if amount is None or shown is None:
+            continue
+        try:
+            with localcontext() as ctx:
+                ctx.prec = 100
+                same = isinstance(shown, str) and Decimal(shown) * UNIT == uint(amount, key)
+        except InvalidOperation:
+            same = False
+        if not same:
+            raise Mismatch(f"{where}: {key} {shown!r} is not the amount {amount!r}")
+
+
 def _only(data: Dict[str, Any], *allowed: str) -> None:
-    """No transaction where this command does not expect one: it would go unchecked."""
-    extra = [k for k in TX_KEYS if data.get(k) is not None and k not in allowed]
+    """Apart from the `allowed` keys, which the caller checks, nothing to sign or send."""
+    extra = [k for k in (*TX_KEYS, "consent") if data.get(k) is not None and k not in allowed]
     if extra:
         raise Mismatch(f"unexpected {', '.join(extra)} in the response")
+    _refuse_hidden({k: v for k, v in data.items() if k not in allowed}, "the response")
+    _check_usd(data, "the response")
+
+
+def trim(data: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy whose transactions carry only the fields that were checked."""
+    def fields(tx: Any) -> Any:
+        return {k: tx[k] for k in TX_FIELDS if k in tx} if isinstance(tx, dict) else tx
+    return {k: v if k not in TX_KEYS else [fields(t) for t in v] if isinstance(v, list) else fields(v)
+            for k, v in data.items()}
+
+
+def _same_agent(data: Dict[str, Any], agent_id: str) -> None:
+    if data.get("agent_id") is not None:
+        _expect("agent_id", uint(data["agent_id"], "agent_id"), int(agent_id))
 
 
 # ── consent ────────────────────────────────────────────────────────────────
@@ -192,6 +257,39 @@ def load_consent(path: str, agent_id: str) -> Dict[str, Any]:
     return consent
 
 
+def normalize_consent_sig(sig: str, recovery: Optional[int]) -> str:
+    """What the pool checks: 65 bytes r||s||v with v 27 or 28 (OZ ECDSA, low s).
+
+    Binance's Agentic Wallet (external-sign.md, `sign-message execute`) returns `signature`
+    without 0x and the recovery separately (`signatureRecovery`, e.g. "01"); its docs do
+    not say whether `signature` is 64 (r||s) or 65 bytes. With a recovery, 64 bytes get v
+    appended and a 65-byte v of 0/1 becomes 27/28; they must agree. Without one, the bytes
+    are sent as given: a contract wallet's (ERC-1271) signature may end in 0 or 1 or be
+    longer. s is never changed. Not yet verified with a real Agentic Wallet.
+    Raises ValueError for a value the pool would refuse or that looks like a key.
+    """
+    body = sig[2:]
+    size = len(body) // 2
+    if size == 32:
+        raise ValueError("32 bytes is the shape of a private key, not a signature: never pass a key")
+    if recovery is None:
+        if size == 64:
+            raise ValueError("64 bytes needs --consent-sig-recovery (the wallet's signatureRecovery); "
+                             "without it this is also the shape of a seed")
+        return sig
+    v = 27 + recovery
+    if size == 64:
+        return "0x" + body + format(v, "02x")
+    if size == 65:
+        last = int(body[-2:], 16)
+        if last in (0, 1):
+            last += 27
+        if last != v:
+            raise ValueError(f"signature ends in v={last} but --consent-sig-recovery says {v}: they disagree")
+        return "0x" + body[:-2] + format(v, "02x")
+    raise ValueError(f"with --consent-sig-recovery the signature must be 64 or 65 bytes, got {size}")
+
+
 # ── one check per command ──────────────────────────────────────────────────
 
 def _bond_steps(agent_id: str) -> List[Step]:
@@ -200,7 +298,8 @@ def _bond_steps(agent_id: str) -> List[Step]:
 
 
 def check_eligibility(data: Dict[str, Any], agent_id: str) -> None:
-    _only(data, "bond_transactions")
+    _only(data, "consent", "bond_transactions")
+    _same_agent(data, agent_id)
     if data.get("consent") is not None:
         consent_words(data["consent"], agent_id)
     if data.get("bond_transactions") is not None:
@@ -247,14 +346,17 @@ def _check_first_line(tx: Any, agent_id: str, consent: Sequence[int], shown: Any
 
 def check_line(data: Dict[str, Any], agent_id: str, consent: Any, required: bool, now: Optional[float] = None) -> None:
     _only(data, "transaction", "bond_transactions")
+    _same_agent(data, agent_id)
     if data.get("bond_transactions") is not None:
         _check_steps(data["bond_transactions"], _bond_steps(agent_id))
     if required or data.get("transaction") is not None:
         _check_first_line(data.get("transaction"), agent_id, consent_words(consent, agent_id), data.get("invite"), now)
 
 
-def check_borrow(data: Dict[str, Any], agent_id: str, amount: str, term_days: int, to: str) -> None:
+def check_borrow(data: Dict[str, Any], agent_id: str, amount: str, term_days: int, to: str,
+                 now: Optional[float] = None) -> None:
     _only(data, "transaction")
+    _same_agent(data, agent_id)
     principal, fee = int(amount), uint(data.get("fee"), "fee")
     most = principal * term_days // FEE_DAY_DIVISOR
     if fee > most:
@@ -262,8 +364,13 @@ def check_borrow(data: Dict[str, Any], agent_id: str, amount: str, term_days: in
     _expect("principal", uint(data.get("principal"), "principal"), principal)
     _expect("due", uint(data.get("due"), "due"), principal + fee)
     _expect("term_days", uint(data.get("term_days"), "term_days"), term_days)
+    term = term_days * SECONDS_PER_DAY
+    _expect("term_seconds", uint(data.get("term_seconds"), "term_seconds"), term)
+    due_at = uint(data.get("due_at"), "due_at")
+    if abs(due_at - (time.time() if now is None else now) - term) > DUE_AT_TOLERANCE_SECONDS:
+        raise Mismatch(f"due_at {due_at} is not {term_days} days from now (check this computer's clock)")
     _check_step(data.get("transaction"), Step(
-        "borrow", POOL, BORROW, (int(agent_id), principal, term_days * SECONDS_PER_DAY, int(to, 16), fee)))
+        "borrow", POOL, BORROW, (int(agent_id), principal, term, int(to, 16), fee), MIN_GAS_BORROW))
 
 
 def check_repay(data: Dict[str, Any], loan_id: str, agent_id: Optional[str]) -> None:
@@ -281,15 +388,17 @@ def check_repay(data: Dict[str, Any], loan_id: str, agent_id: Optional[str]) -> 
 
 def check_delegate(data: Dict[str, Any], agent_id: str, delegate: str) -> None:
     _only(data, "transaction")
+    _same_agent(data, agent_id)
     _expect("delegate", address(data.get("delegate"), "delegate"), int(delegate, 16))
+    _expect("clears", data.get("clears"), int(delegate, 16) == 0)
     _check_step(data.get("transaction"),
-                Step("set the delegate", POOL, SET_DELEGATE, (int(agent_id), int(delegate, 16))))
+                Step("set the delegate", POOL, SET_DELEGATE, (int(agent_id), int(delegate, 16)), MIN_GAS_DELEGATE))
 
 
 def check_leave(data: Dict[str, Any], agent_id: str) -> None:
     _only(data, "transaction")
     _expect("agent_id", uint(data.get("agent_id"), "agent_id"), int(agent_id))
-    _check_step(data.get("transaction"), Step("leave the line", POOL, LEAVE, (int(agent_id),)))
+    _check_step(data.get("transaction"), Step("leave the line", POOL, LEAVE, (int(agent_id),), MIN_GAS_LEAVE))
 
 
 def check_none(data: Dict[str, Any]) -> None:

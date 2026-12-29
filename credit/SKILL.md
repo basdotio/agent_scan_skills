@@ -49,7 +49,8 @@ field this skill needs, say so; don't fill it in.
    `value` `"0"`, the function selector and every argument. For a borrow the fee is at most
    1% per 30 days and `maxFee` equals it; for a repay both amounts equal `due`; for the
    line, the consent inside is the signed one and the amount, bonded flag and expiry are the
-   ones in `invite`. If anything differs it prints nothing to stdout and exits **4**: stop,
+   ones in `invite`. Each `*_usd` has to equal the amount beside it, and a transaction or
+   signing request anywhere else in a response is refused. If anything differs it prints nothing to stdout and exits **4**: stop,
    tell the owner what stderr says, and don't get the transaction any other way (no `curl`,
    no other tool, no edited `scan.py`).
    - `scan.py` can only compare with what you typed. Before each preview, check that the
@@ -171,7 +172,9 @@ The backend always answers HTTP 200 with `{code, status, msg, data}`; `scan.py` 
 - `0`: ok (`code` 0). Note that `credit-eligibility` with `status: need_bond` is also 0.
 - `3`: business rejection (`code` 1 with `data.reason`). Stdout is
   `{"ok": false, "reason": "<CODE>", "next_step": "<step>", "data": {...}}`; see §7.
-- `1`: backend fault ("Internal Error", no `data`), HTTP or network error, timeout
+- `1`: a consent file that is not the one `credit-eligibility` returned (stderr says what
+  differs; nothing was sent), backend fault ("Internal Error", no `data`), HTTP or network
+  error, refused redirect, timeout
   (`error: backend timed out on ...`), or an `AGENT_SCAN_TIMEOUT` that is not a positive
   number of milliseconds.
 - `2`: bad arguments.

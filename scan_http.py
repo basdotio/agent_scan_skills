@@ -25,7 +25,9 @@ class SameOriginRedirect(urllib.request.HTTPRedirectHandler):
     """Follow a redirect only within the same scheme, host and port."""
 
     def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
-        if _origin(newurl) != _origin(req.full_url):
+        # Parsers disagree about where the host ends in a URL with a backslash or a user name.
+        odd = "\\" in newurl or "@" in urllib.parse.urlsplit(newurl).netloc
+        if odd or _origin(newurl) != _origin(req.full_url):
             scheme, host, port = _origin(newurl)
             raise urllib.error.URLError(f"refused a redirect to another server ({scheme}://{host!r}:{port}); "
                                         "set AGENT_SCAN_API_BASE to the final address")

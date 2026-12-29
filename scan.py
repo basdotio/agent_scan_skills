@@ -128,7 +128,7 @@ def _request(base: str, method: str, path: str, timeout: float,
     req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
     try:
         with open_url(req, timeout) as resp:
-            raw = resp.read().decode("utf-8")
+            raw = resp.read()
     except urllib.error.HTTPError as e:
         fail(f"backend HTTP {e.code} on {method} {path}")
     except urllib.error.URLError as e:
@@ -137,8 +137,8 @@ def _request(base: str, method: str, path: str, timeout: float,
         fail(f"backend timed out on {method} {path}")
 
     try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
+        return json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):  # not UTF-8, not JSON, or nested without end
         fail(f"backend returned non-JSON on {method} {path}")
 
 
@@ -154,7 +154,8 @@ def call(base, method, path, timeout, query=None, body=None):
 
 
 def emit(data):
-    print(json.dumps(data, ensure_ascii=False, indent=2))
+    text = json.dumps(data, ensure_ascii=False, indent=2)
+    print(text.encode("utf-8", "replace").decode("utf-8"))  # a lone surrogate can't be printed
 
 
 def split_csv(value):
@@ -355,12 +356,13 @@ ZERO_ADDRESS = "0x" + "0" * 40      # credit-delegate --clear: pool.setDelegate(
 _HEX_BYTES_RE = re.compile(r"0x(?:[0-9a-fA-F]{2})+")
 
 
-def _verify(check: Callable[[Dict[str, Any]], None], data: Any, where: str) -> None:
-    """Run a credit_tx check; on a mismatch print nothing the wallet could use and exit 4."""
+def _verify(check: Callable[[Dict[str, Any]], None], data: Any, where: str) -> Dict[str, Any]:
+    """Run a credit_tx check; return what may be printed, or print nothing usable and exit 4."""
     try:
         if not isinstance(data, dict):
             raise credit_tx.Mismatch("the response is not an object")
         check(data)
+        return credit_tx.trim(data)
     except credit_tx.Mismatch as e:
         print(f"error: UNSAFE RESPONSE, nothing to sign or send: {where}: {e}", file=sys.stderr)
         sys.exit(CREDIT_UNSAFE_EXIT)
@@ -385,11 +387,10 @@ def call_credit(base: str, method: str, path: str, timeout: float,
         fail(f"backend returned an unexpected envelope on {method} {CREDIT_PATH + path}")
     data = env.get("data")
     if env.get("code") == 0:
-        _verify(check, data, path)
-        return data
+        return _verify(check, data, path)
     if not isinstance(data, dict) or not data:
         fail(f"backend rejected {method} {CREDIT_PATH + path}: {env.get('msg') or '(no msg)'}")
-    _verify(check_rejected, data, path)
+    data = _verify(check_rejected, data, path)
     print(f"error: backend rejected {method} {CREDIT_PATH + path}: "
           f"{data.get('reason') or env.get('msg') or '(no reason)'}", file=sys.stderr)
     emit({"ok": False, "reason": data.get("reason"), "next_step": data.get("next_step"), "data": data})
@@ -479,39 +480,6 @@ def _sig_recovery(value: str) -> int:
     return n
 
 
-def normalize_consent_sig(sig: str, recovery: Optional[int]) -> str:
-    """What the pool checks: 65 bytes r||s||v with v 27 or 28 (OZ ECDSA, low s).
-
-    Binance's Agentic Wallet (external-sign.md, `sign-message execute`) returns `signature`
-    without 0x and the recovery separately (`signatureRecovery`, e.g. "01"); its docs do
-    not say whether `signature` is 64 (r||s) or 65 bytes. With a recovery, 64 bytes get v
-    appended and a 65-byte v of 0/1 becomes 27/28; they must agree. Without one, the bytes
-    are sent as given: a contract wallet's (ERC-1271) signature may end in 0 or 1 or be
-    longer. s is never changed. Not yet verified with a real Agentic Wallet.
-    Raises ValueError for a value the pool would refuse or that looks like a key.
-    """
-    body = sig[2:]
-    size = len(body) // 2
-    if size == 32:
-        raise ValueError("32 bytes is the shape of a private key, not a signature: never pass a key")
-    if recovery is None:
-        if size == 64:
-            raise ValueError("64 bytes needs --consent-sig-recovery (the wallet's signatureRecovery); "
-                             "without it this is also the shape of a seed")
-        return sig
-    v = 27 + recovery
-    if size == 64:
-        return "0x" + body + format(v, "02x")
-    if size == 65:
-        last = int(body[-2:], 16)
-        if last in (0, 1):
-            last += 27
-        if last != v:
-            raise ValueError(f"signature ends in v={last} but --consent-sig-recovery says {v}: they disagree")
-        return "0x" + body[:-2] + format(v, "02x")
-    raise ValueError(f"with --consent-sig-recovery the signature must be 64 or 65 bytes, got {size}")
-
-
 def _positive_int(value: str) -> int:
     v = value.strip()
     if not _UINT_RE.fullmatch(v) or int(v) == 0:
@@ -564,7 +532,7 @@ def cmd_credit_eligibility(a):
 def cmd_credit_line(a):
     """POST /agent/credit/line {agent_id, consent, consent_sig}: invite + transaction."""
     try:
-        sig = normalize_consent_sig(a.consent_sig, a.consent_sig_recovery)
+        sig = credit_tx.normalize_consent_sig(a.consent_sig, a.consent_sig_recovery)
     except ValueError as e:
         print(f"error: --consent-sig: {e}", file=sys.stderr)
         sys.exit(2)
@@ -788,7 +756,10 @@ def main():
                                        getattr(args, "min_timeout", 0.0))
     except ValueError as e:
         fail(str(e))
-    args.func(args)
+    try:
+        args.func(args)
+    except RecursionError:
+        fail("backend returned an answer nested too deeply")
 
 
 if __name__ == "__main__":

@@ -83,7 +83,8 @@ scheme is refused, and a plain `http://` base on another machine prints a warnin
 The `credit-*` subcommands differ in four ways:
 - Every unsigned transaction and consent is checked before it is printed: BSC mainnet, the
   pinned BAS Credit contracts, no BNB attached, the right function, and every argument
-  equal to what the command asked for. If anything differs, nothing goes to stdout, stderr
+  equal to what the command asked for. Each `*_usd` has to equal the amount beside it, and
+  a transaction or signing request anywhere else in the answer is refused. If anything differs, nothing goes to stdout, stderr
   starts with `error: UNSAFE RESPONSE` and the exit code is **4**: don't sign or send
   anything.
 - A business rejection (`code` 1 with `data.reason`) prints
@@ -143,10 +144,11 @@ skills directory on its own; the skills find `scan.py` through `AGENT_SCAN_SKILL
    ```
 2. Set the two variables in the terminal you are using now, so step 3 can use them:
    ```bash
-   export AGENT_SCAN_SKILLS_DIR="$HOME/agent_scan_skills"            # the clone; scan.py is here
-   export AGENT_SCAN_API_BASE=https://www.agent.bas.io/agent/api     # public gateway
-   # self-hosted backend: export AGENT_SCAN_API_BASE=http://<host>:<port>   (its root)
+   export AGENT_SCAN_SKILLS_DIR="$HOME/agent_scan_skills"
+   export AGENT_SCAN_API_BASE=https://www.agent.bas.io/agent/api
    ```
+   The first is the clone, where `scan.py` is; the second is the public gateway (for a
+   self-hosted backend, its root: `http://<host>:<port>`).
    Add the same lines to your shell profile (e.g. `~/.zshrc`) too, then restart your agent
    client so its shell sees them.
 3. Link each skill you want into the skills directory. Links follow `git pull`:

@@ -68,8 +68,9 @@ def line(message: Optional[Dict[str, str]] = None, **changes: Any) -> Dict[str, 
 
 
 def borrow(agent_id: str = AGENT, to: str = OWNER) -> Dict[str, Any]:
-    return {"agent_id": agent_id, "principal": str(U5), "fee": str(FEE_5U_14D), "due": str(U5 + FEE_5U_14D),
-            "term_days": 14, "term_seconds": 1209600,
+    return {"agent_id": agent_id, "principal": str(U5), "principal_usd": "5", "fee": str(FEE_5U_14D),
+            "fee_usd": "0.023333333333333333", "due": str(U5 + FEE_5U_14D), "due_usd": "5.023333333333333333",
+            "term_days": 14, "term_seconds": 1209600, "due_at": int(time.time()) + 1209600,
             "transaction": tx(POOL, call("0x1a29492b", agent_id, U5, 1209600, to, FEE_5U_14D), 1000000)}
 
 
