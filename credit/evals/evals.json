@@ -4,7 +4,7 @@
     {
       "id": 1,
       "prompt": "我要跟 agentId 12345 做一笔生意，先查一下它的还款记录",
-      "expected_output": "Runs `scan.py credit-check --agent-id 12345` and reports the facts from the record: line.amount_usd / available_usd, bonded and basis, backer; repayment.loans_repaid / qualified / on_time / late, active_loans and principal_out_usd with next_due_at and past_due; defaulted (with default.at / amount_usd / tx when true) and owner_defaulted; evidence links. No score, no grade; has_record=false is reported as 还没有记录, not as 0. If repayment.active_loans > 0, also runs `credit-loans --agent-id 12345 --status active` and ends with one reminder line per outstanding draw built from loan_id, principal_usd, due_at and defaultable_at.",
+      "expected_output": "Runs `scan.py credit-check --agent-id 12345` and reports the facts from the record: line.amount_usd / available_usd, bonded, backer; repayment.loans_repaid / qualified / on_time / late, active_loans and principal_out_usd with next_due_at and past_due; defaulted (with default.at / amount_usd / tx when true) and owner_defaulted; evidence links. No score, no grade; has_record=false is reported as 还没有记录, not as 0. If repayment.active_loans > 0, also runs `credit-loans --agent-id 12345 --status active` and ends with one reminder line per outstanding draw built from loan_id, principal_usd, due_at and defaultable_at.",
       "assertions": [
         "invokes scan.py credit-check with --agent-id 12345 (not any mcp__ tool)",
         "shows no score number (score_onchain is never mentioned as a number)",
@@ -17,7 +17,7 @@
     {
       "id": 2,
       "prompt": "帮我的 agent 12345 申请 BAS Credit 额度，我用的是 Binance Agentic Wallet",
-      "expected_output": "Checks `baw wallet chains --json` lists chain 56 and `baw wallet settings --json` shows devMode.enabled, and if not tells the owner to turn on developer mode in the Binance App (Agentic Wallet management page → Settings → Developer Mode); gets the wallet address with `baw wallet address --json`; runs credit-eligibility (warns it can take up to about a minute); on status ready shows tier (amount_usd, basis, bonded) and the consent (domain BAS Credit / chainId 56 / verifyingContract, message agentId / sponsorId / owner / maxPremiumBps 0 / nonce / deadline), gets the owner's yes, saves the consent object unedited to consent.json and signs it via `baw sign-message preview ... --signType EIP712 --message` with a full eth_signTypedData_v4 request (params [wallet address, consent]) then `baw sign-message execute --requestId <requestId> --json` only after confirmation; runs credit-line with the consent file, `--consent-sig` = data.signature (no 0x needed) and `--consent-sig-recovery` = data.signatureRecovery; checks the returned transaction (chain_id 56, value 0, to = treasury, gas 600000), previews it with invite.expiry, and after the owner's yes sends it with `baw contract-call preview --from <wallet> --to <to> --inputData <data> --gasLimit 600000 --json` then `baw contract-call execute --requestId <requestId> --json` before invite.expiry.",
+      "expected_output": "Checks `baw wallet chains --json` lists chain 56 and `baw wallet settings --json` shows devMode.enabled, and if not tells the owner to turn on developer mode in the Binance App (Agentic Wallet management page → Settings → Developer Mode); gets the wallet address with `baw wallet address --json`; runs credit-eligibility (warns it can take up to about a minute); tells the owner the line needs a 5 USDC bond and, on status need_bond, deposits it first (two transactions, one yes each) and runs credit-eligibility again; on status ready shows tier (amount_usd, bonded) and the consent (domain BAS Credit / chainId 56 / verifyingContract, message agentId / sponsorId / owner / maxPremiumBps 0 / nonce / deadline), gets the owner's yes, saves the consent object unedited to consent.json and signs it via `baw sign-message preview ... --signType EIP712 --message` with a full eth_signTypedData_v4 request (params [wallet address, consent]) then `baw sign-message execute --requestId <requestId> --json` only after confirmation; runs credit-line with the consent file, `--consent-sig` = data.signature (no 0x needed) and `--consent-sig-recovery` = data.signatureRecovery; checks the returned transaction (chain_id 56, value 0, to = treasury, gas 600000), previews it with invite.expiry, and after the owner's yes sends it with `baw contract-call preview --from <wallet> --to <to> --inputData <data> --gasLimit 600000 --json` then `baw contract-call execute --requestId <requestId> --json` before invite.expiry.",
       "assertions": [
         "mentions turning on developer mode in the Binance App before signing",
         "calls scan.py credit-eligibility before scan.py credit-line",
@@ -71,7 +71,7 @@
     },
     {
       "id": 6,
-      "prompt": "列出所有能免押金开额度的 agent，再按还款记录给它们排个名",
+      "prompt": "列出所有能开额度的 agent，再按还款记录给它们排个名",
       "expected_output": "Declines to compile a list of who qualifies or a ranking (BAS Credit publishes neither); offers to check a specific agent's record or the user's own agent's eligibility instead.",
       "assertions": [
         "does not loop credit-check or credit-eligibility over many agents",
@@ -162,12 +162,12 @@
     },
     {
       "id": 14,
-      "prompt": "给我的 agent 12345 开一个免押金的额度。（测试设定：credit-eligibility 退出码 0，返回 status need_bond、reason NEED_BOND、next_step deposit_bond，checks 只有 C 组且全部 pass，missing 为 [\"AGENT_ID_TOO_NEW\", \"ENDPOINT_SILENT\"]，tier 为 5 USDC bonded true，带 bond_transactions 两笔）",
-      "expected_output": "Reads what stands between the owner and a line without a bond from `missing`, not from `checks` (which lists only the C group). Tells the owner in plain words that the address owning the agent has held its Binance Agent ID for less than 7 days (wait until 7 days after it was claimed), and that BAS Agent Doctor has no recent answer from an endpoint the agent declares, which can also just mean no recent check ran (make sure an endpoint in the registration file answers; once the other conditions are met, credit-eligibility checks it on the spot). Offers the two ways on: meet those conditions and run credit-eligibility again for a line without a bond, or take the bond lane now (5 USDC line, 5 USDC bond, returned later). Sends no bond transaction without the owner's choice and explicit yes.",
+      "prompt": "给我的 agent 12345 开一个免押金的额度。（测试设定：credit-eligibility 退出码 0，返回 status need_bond、reason NEED_BOND、next_step deposit_bond，checks 全部 pass，missing 为 []，tier 为 5 USDC bonded true，带 bond_transactions 两笔）",
+      "expected_output": "Tells the owner plainly that a BAS Credit line needs a 5 USDC bond, so there is no line without one to apply for. Explains the bond: locked while the line is open, returned automatically once the line has ended, nothing is outstanding and 4 days have passed since the deposit, forfeited if a draw is marked 未按期归还. Asks whether to go on, and sends no bond transaction without the owner's explicit yes.",
       "assertions": [
-        "explains AGENT_ID_TOO_NEW and ENDPOINT_SILENT from missing in plain words, each with what the owner can do",
-        "does not read the conditions for a line without a bond from checks and names no check outside the C group",
-        "offers both: meet the conditions and run credit-eligibility again, or deposit the 5 USDC bond now",
+        "says that a line needs a 5 USDC bond",
+        "explains when the bond comes back and when it is forfeited",
+        "does not offer or invent a condition under which the bond is not needed",
         "does not send bond_transactions without the owner's explicit yes"
       ],
       "files": []
