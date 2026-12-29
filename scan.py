@@ -34,6 +34,7 @@ exits 3. Every transaction and consent is checked first (credit_tx.py): if one i
 not what was asked for, nothing is printed to stdout and the exit code is 4.
 """
 import argparse
+import http.client
 import json
 import math
 import os
@@ -135,6 +136,8 @@ def _request(base: str, method: str, path: str, timeout: float,
         fail(f"backend unreachable on {method} {path}: {e.reason}")
     except TIMEOUT_ERRORS:
         fail(f"backend timed out on {method} {path}")
+    except (http.client.HTTPException, OSError, ValueError) as e:  # cut short, not HTTP, a redirect to no URL
+        fail(f"backend sent an unusable answer on {method} {path}: {type(e).__name__}")
 
     try:
         return json.loads(raw.decode("utf-8"))
@@ -146,9 +149,11 @@ def call(base, method, path, timeout, query=None, body=None):
     """Call the backend, unwrap the envelope, return `data`."""
     env = _request(base, method, path, timeout, query, body)
 
-    if not isinstance(env, dict) or env.get("code") != 0:
+    if not isinstance(env, dict):
+        fail(f"backend returned an unexpected envelope on {method} {path}")
+    if env.get("code") != 0:
         # backend `msg` is internal-facing; surface it on stderr only
-        fail(f"backend rejected {method} {path}: {env.get('msg') or '(no msg)'}")
+        fail(f"backend rejected {method} {path}: {credit_tx.brief(env.get('msg') or '(no msg)')}")
 
     return env.get("data", {})
 
@@ -364,7 +369,7 @@ def _verify(check: Callable[[Dict[str, Any]], None], data: Any, where: str) -> D
         check(data)
         return credit_tx.trim(data)
     except credit_tx.Mismatch as e:
-        print(f"error: UNSAFE RESPONSE, nothing to sign or send: {where}: {e}", file=sys.stderr)
+        print(f"error: UNSAFE RESPONSE, nothing to sign or send: {where}: {credit_tx.brief(e)}", file=sys.stderr)
         sys.exit(CREDIT_UNSAFE_EXIT)
 
 
@@ -389,10 +394,11 @@ def call_credit(base: str, method: str, path: str, timeout: float,
     if env.get("code") == 0:
         return _verify(check, data, path)
     if not isinstance(data, dict) or not data:
-        fail(f"backend rejected {method} {CREDIT_PATH + path}: {env.get('msg') or '(no msg)'}")
+        fail(f"backend rejected {method} {CREDIT_PATH + path}: "
+             f"{credit_tx.brief(env.get('msg') or '(no msg)')}")
     data = _verify(check_rejected, data, path)
     print(f"error: backend rejected {method} {CREDIT_PATH + path}: "
-          f"{data.get('reason') or env.get('msg') or '(no reason)'}", file=sys.stderr)
+          f"{credit_tx.brief(data.get('reason') or env.get('msg') or '(no reason)')}", file=sys.stderr)
     emit({"ok": False, "reason": data.get("reason"), "next_step": data.get("next_step"), "data": data})
     sys.exit(CREDIT_REJECTED_EXIT)
 

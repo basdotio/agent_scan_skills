@@ -57,7 +57,9 @@ class RedirectTest(unittest.TestCase):
     def test_another_port_host_or_scheme_is_refused(self):
         port = self.main.server_port
         for location in (f"http://127.0.0.1:{self.other.server_port}/moved", f"http://localhost:{port}/moved",
-                         f"https://127.0.0.1:{port}/moved", "//evil.example/moved", f"http://127.0.0.1:{self.other.server_port}\\@127.0.0.1:{port}/moved",
+                         f"https://127.0.0.1:{port}/moved", "//evil.example/moved",
+                         f"http://127.0.0.1:{self.other.server_port}\\@127.0.0.1:{port}/moved",
+                         f"http://127.0.0.1:{port}/moved\\x",
                          f"http://user@127.0.0.1:{port}/moved", "http://127.0.0.1:99999/moved"):
             with self.subTest(location=location):
                 proc = self.run_scan(location)

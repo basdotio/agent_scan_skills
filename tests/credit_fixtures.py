@@ -88,4 +88,6 @@ def delegate(address: str, agent_id: str = AGENT) -> Dict[str, Any]:
 
 def leave(agent_id: str = AGENT) -> Dict[str, Any]:
     return {"agent_id": agent_id, "owner": OWNER, "sponsor_id": "425229", "bas_line": True,
+            "line": str(U5), "line_usd": "5",
+            "bond": {"depositor": OWNER, "amount": str(U5), "amount_usd": "5", "releasable_after": 1798365895},
             "transaction": tx(POOL, call("0x67dfd4c9", agent_id), 600000)}

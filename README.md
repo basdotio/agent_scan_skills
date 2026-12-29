@@ -84,9 +84,9 @@ The `credit-*` subcommands differ in four ways:
 - Every unsigned transaction and consent is checked before it is printed: BSC mainnet, the
   pinned BAS Credit contracts, no BNB attached, the right function, and every argument
   equal to what the command asked for. Each `*_usd` has to equal the amount beside it, and
-  a transaction or signing request anywhere else in the answer is refused. If anything differs, nothing goes to stdout, stderr
-  starts with `error: UNSAFE RESPONSE` and the exit code is **4**: don't sign or send
-  anything.
+  anything elsewhere in the answer that looks like a transaction or a signing request is
+  refused. If anything differs, nothing goes to stdout, stderr starts with
+  `error: UNSAFE RESPONSE` and the exit code is **4**: don't sign or send anything.
 - A business rejection (`code` 1 with `data.reason`) prints
   `{"ok": false, "reason": "<CODE>", "next_step": "<step>", "data": {...}}` to stdout and
   exits **3**, because the reason code and what comes with it (`retry_at`,

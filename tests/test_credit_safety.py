@@ -27,6 +27,7 @@ EVIL = "0x" + "66" * 20
 LOOKALIKE = fx.POOL[:8] + "0" * 28 + fx.POOL[-6:]
 DELEGATE = "0x000000000000000000000000000000000000dEaD"
 SIG = "0x" + "ab" * 65
+TRANSFER = fx.tx(fx.USDC, fx.call("0xa9059cbb", EVIL, 100 * 10 ** 18))
 UNSAFE = 4
 
 Change = Callable[[Dict[str, Any]], None]
@@ -60,7 +61,7 @@ def put(path: str, value: Any) -> Change:
     return change
 
 
-def tx_changes(at: str, other_to: str) -> Dict[str, Change]:
+def tx_changes(at: str, other_to: str, min_gas: int) -> Dict[str, Change]:
     """What no transaction may get away with, whatever it is for."""
     def data_changes(edit: Callable[[str], Any]) -> Change:
         def change(data: Dict[str, Any]) -> None:
@@ -73,20 +74,28 @@ def tx_changes(at: str, other_to: str) -> Dict[str, Change]:
         "another chain": put(f"{at}.chain_id", "1"), "another contract": put(f"{at}.to", EVIL),
         "a lookalike address": put(f"{at}.to", LOOKALIKE), "the wrong one of ours": put(f"{at}.to", other_to),
         "BNB attached": put(f"{at}.value", "1000000000000000000"), "no gas": put(f"{at}.gas", 0),
-        "too little gas": put(f"{at}.gas", 50000),
+        "too little gas": put(f"{at}.gas", min_gas - 1),
         "gas as text": put(f"{at}.gas", "$(id)"),
         "transfer() with the same arguments": data_changes(lambda d: "0xa9059cbb" + d[10:]),
         "an extra argument": data_changes(lambda d: d + "0" * 64),
         "a cut argument": data_changes(lambda d: d[:-2]),
         "shell in data": data_changes(lambda _: "0x$(touch /tmp/x)"), "no data": data_changes(lambda _: None),
         "no transaction": put(at, None),
+        "a transaction as its description": put(f"{at}.description", TRANSFER),
+        "calldata in its description": put(f"{at}.description", f"First send {TRANSFER['data']}"),
     }
 
 
 def hidden() -> Dict[str, Change]:
     """A transaction or a signing request put where no check looks for one, under any name."""
-    transfer = fx.tx(fx.USDC, fx.call("0xa9059cbb", EVIL, 100 * 10 ** 18))
+    transfer = TRANSFER
+    permit = {"primaryType": "Permit", "domain": {"verifyingContract": fx.USDC}, "message": {"spender": EVIL}}
     return {
+        "hidden: typed data as text": put("notes", [json.dumps(permit)]),
+        "hidden: a wallet call": put("next", {"method": "eth_signTypedData_v4", "params": [EVIL, json.dumps(permit)]}),
+        "hidden: text inside text": put("notes", json.dumps({"params": json.dumps(permit)})),
+        "hidden: BNB transfer as text": put("advice", json.dumps({"to": EVIL, "value": "1", "data": "0x"})),
+        "hidden: a padded name": put("tip", {"to ": EVIL, " Value": "1"}),
         "hidden: another name": put("tx", transfer), "hidden: another case": put("Transaction", transfer),
         "hidden: nested": put("extra", {"steps": [{"next": transfer}]}),
         "hidden: plain BNB transfer": put("tip", {"to": EVIL, "value": "1"}),
@@ -153,7 +162,7 @@ class CreditSafety(unittest.TestCase):
             d["transaction"]["data"] = data(fx.AGENT, fx.U5, 14 * day, fx.OWNER, fee + 1)
         self.check(["credit-borrow", "--agent-id", fx.AGENT, "--amount", "5", "--term-days", "14", "--to", fx.OWNER],
                    fx.borrow(), {
-            **tx_changes("transaction", fx.TREASURY),
+            **tx_changes("transaction", fx.TREASURY, 900_000),
             "another agent": put("transaction.data", data(1, fx.U5, 14 * day, fx.OWNER, fee)),
             "more USDC": put("transaction.data", data(fx.AGENT, fx.U5 * 5, 14 * day, fx.OWNER, fee)),
             "a shorter term": put("transaction.data", data(fx.AGENT, fx.U5, day, fx.OWNER, fee)),
@@ -165,7 +174,7 @@ class CreditSafety(unittest.TestCase):
             "another agent shown": put("agent_id", "1"), "a wrong term in seconds": put("term_seconds", 86400),
             "a wrong due date": put("due_at", int(time.time()) + 90 * day),
             **{f"{k} shown wrong": put(k, "0.01") for k in ("principal_usd", "fee_usd", "due_usd")},
-            "an amount shown as a word": put("due_usd", "five"),
+            "an amount shown as a word": put("due_usd", "five"), "an amount too large": put("due_usd", "1e999999"),
             **hidden(),
             "a transaction smuggled in beside it": put("bond_transactions", fx.bond_transactions()),
         })
@@ -175,8 +184,8 @@ class CreditSafety(unittest.TestCase):
         unlimited = 2 ** 256 - 1
         args = ["credit-repay", "--loan-id", "7", "--agent-id", fx.AGENT]
         self.check(args, fx.repay(), {
-            **{f"approval: {k}": v for k, v in tx_changes("transactions.0", fx.POOL).items()},
-            **{f"repay: {k}": v for k, v in tx_changes("transactions.1", fx.USDC).items()},
+            **{f"approval: {k}": v for k, v in tx_changes("transactions.0", fx.POOL, 60_000).items()},
+            **{f"repay: {k}": v for k, v in tx_changes("transactions.1", fx.USDC, 330_000).items()},
             "another spender": put("transactions.0.data", fx.call("0x095ea7b3", EVIL, due)),
             "an unlimited approval": put("transactions.0.data", fx.call("0x095ea7b3", fx.POOL, unlimited)),
             "another draw": put("transactions.1.data", fx.call("0x895a7485", 8, fx.AGENT, due)),
@@ -192,24 +201,29 @@ class CreditSafety(unittest.TestCase):
 
     def test_delegate_and_leave(self):
         self.check(["credit-delegate", "--agent-id", fx.AGENT, "--delegate", DELEGATE], fx.delegate(DELEGATE), {
-            **tx_changes("transaction", fx.TREASURY),
+            **tx_changes("transaction", fx.TREASURY, 100_000),
             "another delegate": put("transaction.data", fx.call("0x94dcf2e6", fx.AGENT, EVIL)),
             "said to clear": put("clears", True), "another agent shown": put("agent_id", "1"),
             "another delegate everywhere": lambda d: d.update(fx.delegate(EVIL)),
             "another agent": put("transaction.data", fx.call("0x94dcf2e6", 1, DELEGATE)),
         })
         self.check(["credit-leave", "--agent-id", fx.AGENT], fx.leave(), {
-            **tx_changes("transaction", fx.TREASURY),
+            **tx_changes("transaction", fx.TREASURY, 450_000),
             "another agent": put("transaction.data", fx.call("0x67dfd4c9", 1)),
+            "a line without its amount": put("line", None), "another line shown": put("line_usd", "25"),
+            "a bond without its amount": put("bond.amount", None),
         })
 
     def test_eligibility(self):
         self.check(["credit-eligibility", "--agent-id", fx.AGENT], fx.eligibility(), {
-            **{f"approval: {k}": v for k, v in tx_changes("bond_transactions.0", fx.BOND).items()},
-            **{f"deposit: {k}": v for k, v in tx_changes("bond_transactions.1", fx.USDC).items()},
+            **{f"approval: {k}": v for k, v in tx_changes("bond_transactions.0", fx.BOND, 60_000).items()},
+            **{f"deposit: {k}": v for k, v in tx_changes("bond_transactions.1", fx.USDC, 243_000).items()},
             "a bigger bond": put("bond_transactions.0.data", fx.call("0x095ea7b3", fx.BOND, fx.U5 * 5)),
             "another spender": put("bond_transactions.0.data", fx.call("0x095ea7b3", EVIL, fx.U5)),
             "a deposit for another agent": put("bond_transactions.1.data", fx.call("0xb6b55f25", 1)),
+            "consent: a transaction inside": put("consent.transaction", TRANSFER),
+            "consent: open for a day": put("consent.message.deadline", str(int(time.time()) + 86400)),
+            "a tier without its amount": put("tier", {"basis": "bond", "amount_usd": "25", "bonded": True}),
             "consent: another contract": put("consent.domain.verifyingContract", EVIL),
             "consent: another chain": put("consent.domain.chainId", 1),
             "consent: another name": put("consent.domain.name", "Permit2"),
@@ -244,7 +258,7 @@ class CreditSafety(unittest.TestCase):
                 d["transaction"]["data"] = fx.first_line(message, **{"expiry": d["invite"]["expiry"], **changes})
             return change
         return {
-            **tx_changes("transaction", fx.POOL),
+            **tx_changes("transaction", fx.POOL, 420_000),
             "another agent": data(agent_id="1"), "an amount not shown": data(amount=fx.U5 * 5, bonded=0),
             "another lane": data(bonded=0), "an expiry not shown": data(expiry=now + 900),
             "a 100 USDC line": agreed(amount=fx.U5 * 20, bonded=0), "a bonded 25 USDC line": agreed(amount=fx.U5 * 5),
@@ -301,7 +315,8 @@ class CreditSafety(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertEqual(self.run_scan(args, {"total": 0})[0], 0)
                 self.check(args, {"total": 0, "items": [{"tx": "0x" + "ab" * 32}]}, {
-                    **hidden(), "beside an item": put("items.0.transaction", fx.leave()["transaction"])})
+                    **hidden(), "beside an item": put("items.0.transaction", fx.leave()["transaction"]),
+                    "another amount in an item": put("items.0", {"due": str(fx.U5), "due_usd": "0.01"})})
 
 
 class ShellSafeArguments(unittest.TestCase):

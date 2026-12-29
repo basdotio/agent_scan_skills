@@ -9,7 +9,7 @@ import json
 import re
 import sys
 import time
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Decimal, localcontext
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 # BAS Credit on BSC mainnet, the only deployment (credit/SKILL.md, "Contracts").
@@ -29,10 +29,12 @@ FEE_DAY_DIVISOR = 3000                   # 1% per 30 days: amount * days / 3000
 MAX_DUE = 25 * UNIT * 105 // 100
 MAX_INVITE_SECONDS = 3600                # the treasury rejects an expiry further ahead
 CLOCK_SKEW_SECONDS = 120
+MAX_CONSENT_SECONDS = 2 * 3600           # the pool's consent lasts an hour; the rest is clock difference
 MAX_GAS = 5_000_000
-# Measured minimums (HookStarved below them, gas spent for nothing); the rest is a sanity floor.
+# Measured minimums: below them the transaction fails and its gas is spent for nothing.
 MIN_GAS_BORROW, MIN_GAS_DELEGATE, MIN_GAS_LEAVE = 900_000, 100_000, 450_000
-MIN_GAS = 60_000
+MIN_GAS_REPAY, MIN_GAS_DEPOSIT, MIN_GAS_FIRST_LINE = 330_000, 243_000, 420_000
+MIN_GAS = 60_000                         # an approval
 DUE_AT_TOLERANCE_SECONDS = 3600          # due_at is an estimate from the backend's clock
 
 APPROVE, DEPOSIT, BORROW = "0x095ea7b3", "0xb6b55f25", "0x1a29492b"
@@ -57,7 +59,15 @@ CONSENT_TYPES = {
 _UINT_RE = re.compile(r"[0-9]{1,78}")
 _ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{40}")
 _DATA_RE = re.compile(r"0x[0-9a-fA-F]+")
-_CALLDATA_RE = re.compile(r"[0-9a-fA-F]{72}")   # selector + one word: longer than any address or hash
+# Selector + one word: longer than any address or hash. Without 0x, longer than any number too.
+_CALLDATA_RE = re.compile(r"0[xX][0-9a-fA-F]{72,}|[0-9a-fA-F]{79,}")
+# A transaction or typed data written as JSON inside a string.
+_JSON_REQUEST_RE = re.compile(r"""["']\s*(?:to|primaryType|verifyingContract)\s*\\*["']\s*:""", re.IGNORECASE)
+_NOT_ALNUM_RE = re.compile(r"[^a-z0-9]")
+# Names are chosen by agents, not by the backend, and an all-hex one is still a name.
+NAME_KEYS = {"name", "query"}
+MAX_NAME_CHARS = 131                     # the backend's limit of 128, plus ".ai"
+MAX_SHOWN_CHARS = 500
 
 
 class Mismatch(ValueError):
@@ -137,40 +147,71 @@ def _check_steps(txs: Any, steps: Sequence[Step]) -> None:
         _check_step(tx, step)
 
 
+def _is_request_text(text: str) -> bool:
+    return bool(_CALLDATA_RE.search(text) or _JSON_REQUEST_RE.search(text))
+
+
+def brief(text: Any) -> str:
+    """Backend text for stderr: one line, no control characters, nothing to sign or send."""
+    line = "".join(c if c.isprintable() else " " for c in str(text))
+    if _JSON_REQUEST_RE.search(line):
+        return "(text withheld: it contains a transaction or signing request)"
+    line = _CALLDATA_RE.sub("(hex data withheld)", line)
+    return line if len(line) <= MAX_SHOWN_CHARS else line[:MAX_SHOWN_CHARS] + "..."
+
+
 def _refuse_hidden(value: Any, where: str) -> None:
-    """Nothing to sign or send, at any depth, in a part of the response no check covers."""
+    """Nothing that looks like something to sign or send, at any depth, where no check covers it."""
     if isinstance(value, str):
-        if _CALLDATA_RE.search(value):
+        if _is_request_text(value):
             raise Mismatch(f"unexpected transaction data in {where}")
     elif isinstance(value, list):
         for item in value:
             _refuse_hidden(item, where)
     elif isinstance(value, dict):
-        names = {str(k).lower().replace("_", "") for k, v in value.items() if v is not None}
+        names = {_NOT_ALNUM_RE.sub("", str(k).lower()) for k, v in value.items() if v is not None}
         if ("to" in names and names & CALL_PARTS) or names & SIGNING_PARTS:
             raise Mismatch(f"unexpected transaction or signing request in {where}")
         for key, item in value.items():
             _refuse_hidden(str(key), where)
-            _refuse_hidden(item, f"{where}.{key}"[:80])
+            is_name = key in NAME_KEYS and isinstance(item, str) and len(item) <= MAX_NAME_CHARS
+            if not (is_name and not _JSON_REQUEST_RE.search(item)):
+                _refuse_hidden(item, f"{where}.{key}"[:80])
 
 
-def _check_usd(value: Any, where: str) -> None:
-    """Each `*_usd` beside its amount says the same number: the owner is shown the `_usd` one."""
+def _check_descriptions(txs: Any) -> None:
+    """The one field of a transaction that is printed without being compared with anything."""
+    for tx in txs if isinstance(txs, list) else [txs]:
+        text = tx.get("description") if isinstance(tx, dict) else None
+        if text is not None and not isinstance(text, str):
+            raise Mismatch("a transaction's description is not text")
+        _refuse_hidden(text, "a transaction's description")
+
+
+def _check_usd(value: Any, where: str, paired: bool = False) -> None:
+    """Each `*_usd` beside its amount says the same number: the owner is shown the `_usd` one.
+
+    `paired`: every `*_usd` here has its amount beside it, so one without is refused.
+    """
     if isinstance(value, list):
         for item in value:
-            _check_usd(item, where)
+            _check_usd(item, where, paired)
     if not isinstance(value, dict):
         return
     for key, shown in value.items():
-        _check_usd(shown, key)
-        amount = value.get(key[:-len("_usd")]) if key.endswith("_usd") else None
-        if amount is None or shown is None:
+        _check_usd(shown, key, paired)
+        if shown is None or not key.endswith("_usd"):
+            continue
+        amount = value.get(key[:-len("_usd")])
+        if amount is None:
+            if paired:
+                raise Mismatch(f"{where}: {key} has no amount to compare it with")
             continue
         try:
             with localcontext() as ctx:
                 ctx.prec = 100
                 same = isinstance(shown, str) and Decimal(shown) * UNIT == uint(amount, key)
-        except InvalidOperation:
+        except ArithmeticError:  # not a number, or too large for one
             same = False
         if not same:
             raise Mismatch(f"{where}: {key} {shown!r} is not the amount {amount!r}")
@@ -182,7 +223,10 @@ def _only(data: Dict[str, Any], *allowed: str) -> None:
     if extra:
         raise Mismatch(f"unexpected {', '.join(extra)} in the response")
     _refuse_hidden({k: v for k, v in data.items() if k not in allowed}, "the response")
+    for key in TX_KEYS:
+        _check_descriptions(data.get(key))
     _check_usd(data, "the response")
+    _check_usd(data.get("tier"), "tier", paired=True)
 
 
 def trim(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -202,6 +246,8 @@ def _same_agent(data: Dict[str, Any], agent_id: str) -> None:
 
 def _check_typed_data(consent: Dict[str, Any]) -> None:
     """The EIP-712 wrapper is exactly the pool's: other fields or types sign something else."""
+    if set(consent) != {"types", "primaryType", "domain", "message"}:
+        raise Mismatch("consent has something beside the typed data the pool knows")
     _expect("consent: primaryType", consent.get("primaryType"), "Consent")
     domain = consent.get("domain")
     if not isinstance(domain, dict) or set(domain) != set(CONSENT_DOMAIN):
@@ -294,14 +340,16 @@ def normalize_consent_sig(sig: str, recovery: Optional[int]) -> str:
 
 def _bond_steps(agent_id: str) -> List[Step]:
     return [Step("bond approval", USDC, APPROVE, (int(BOND, 16), BOND_AMOUNT)),
-            Step("bond deposit", BOND, DEPOSIT, (int(agent_id),))]
+            Step("bond deposit", BOND, DEPOSIT, (int(agent_id),), MIN_GAS_DEPOSIT)]
 
 
-def check_eligibility(data: Dict[str, Any], agent_id: str) -> None:
+def check_eligibility(data: Dict[str, Any], agent_id: str, now: Optional[float] = None) -> None:
     _only(data, "consent", "bond_transactions")
     _same_agent(data, agent_id)
     if data.get("consent") is not None:
-        consent_words(data["consent"], agent_id)
+        deadline = consent_words(data["consent"], agent_id)[-1]
+        if deadline > (time.time() if now is None else now) + MAX_CONSENT_SECONDS:
+            raise Mismatch(f"consent: deadline {deadline} is more than an hour ahead (check this computer's clock)")
     if data.get("bond_transactions") is not None:
         _check_steps(data["bond_transactions"], _bond_steps(agent_id))
 
@@ -324,7 +372,7 @@ def _check_first_line(tx: Any, agent_id: str, consent: Sequence[int], shown: Any
     compared: the contracts verify both, over exactly the values checked here.
     """
     what = "open the line"
-    _check_envelope(tx, TREASURY, what)
+    _check_envelope(tx, TREASURY, what, MIN_GAS_FIRST_LINE)
     words = _words(tx.get("data"), FIRST_LINE, what)
     _check_first_line_layout(words, what)
     line_agent, amount, bonded, expiry = words[:4]
@@ -383,7 +431,7 @@ def check_repay(data: Dict[str, Any], loan_id: str, agent_id: Optional[str]) -> 
         raise Mismatch(f"due {due} is more than any draw can cost ({MAX_DUE})")
     _check_steps(data.get("transactions"), [
         Step("repay approval", USDC, APPROVE, (int(POOL, 16), due)),
-        Step("repay", POOL, REPAY, (int(loan_id), borrower, due))])
+        Step("repay", POOL, REPAY, (int(loan_id), borrower, due), MIN_GAS_REPAY)])
 
 
 def check_delegate(data: Dict[str, Any], agent_id: str, delegate: str) -> None:
@@ -397,6 +445,7 @@ def check_delegate(data: Dict[str, Any], agent_id: str, delegate: str) -> None:
 
 def check_leave(data: Dict[str, Any], agent_id: str) -> None:
     _only(data, "transaction")
+    _check_usd(data, "the response", paired=True)
     _expect("agent_id", uint(data.get("agent_id"), "agent_id"), int(agent_id))
     _check_step(data.get("transaction"), Step("leave the line", POOL, LEAVE, (int(agent_id),), MIN_GAS_LEAVE))
 
