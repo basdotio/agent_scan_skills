@@ -114,14 +114,9 @@ field this skill needs, say so; don't fill it in.
   and leave the line (§9). **Anyone** can repay.
 - Asset: USDC (18 decimals) for the line, draws, fees and the bond. Gas is
   paid in BNB by whoever sends the transaction.
-- The backer is the BAS treasury. Lines are 5 USDC or 25 USDC. The backend picks the tier in
-  a fixed order, not the highest one the agent could reach. An owner who fails the
-  no-bond checks (they include holding a Binance Agent ID) goes through the bond
-  channel: 5 USDC with a 5 USDC bond. An owner who passes them and comes back to the same
-  agent gets a `returning` line. Any other owner gets an Agent ID line, 25 USDC with a work
-  record or 5 USDC without, if their Agent ID hasn't been used for a line yet, and the bond
-  channel otherwise. The eligibility answer's `missing` lists the conditions for a line
-  without a bond that the owner can still meet (§2 step 1).
+- The backer is the BAS treasury. **Every line needs a 5 USDC bond** and starts at 5 USDC; the
+  repayment record can raise it to 25 USDC (§5). The bond comes back after the line has
+  ended (§2 step 2).
 - Each draw is 5–25 USDC for a term of 1–30 days. The fee is 1% per 30 days, pro-rated.
   Repaying early still costs the full fee. A draw is repaid in one go (no partial
   repayment). The quote's numbers are authoritative.
@@ -217,9 +212,8 @@ python3 scan.py credit-check --name example.ai      # {query, agents: [...]}, ".
   `owner_not_repaid_on_time`), say so too: the owner address has a 未按期归还 mark from
   another agent, so this agent cannot borrow either.
 - `line` (null when no line is open): `amount`, `amount_usd`, `available_usd`, `backer`
-  (`"treasury"` = BAS 金库, otherwise the backing identity's agentId), `bonded`, `basis`
-  (`bond` 押金 · `agent_id` Agent ID 免押金 · `agent_id_work` Agent ID 加履约 免押金 ·
-  `returning` 老用户重开 免押金), `opened_at`, `frozen`.
+  (`"treasury"` = BAS 金库, otherwise the backing identity's agentId), `bonded` (`true` 押金,
+  `false` 无押金), `basis` (`bond` for a line with a bond), `opened_at`, `frozen`.
 - `repayment`: `loans_repaid`, `qualified`, `on_time`, `late`, `repaid_by_other`,
   `paid_to_other`, `volume_repaid_usd`, `fees_paid_usd`, `active_loans`,
   `principal_out_usd`, `next_due_at` (earliest due time of the outstanding draws, else
@@ -263,59 +257,37 @@ outstanding-draw reminders (§8). For each draw's history, run
 
 ## 2. Apply for a credit line (owner)
 
-First tell the owner: an owner can have one line at a time; signing the consent moves no
-money; opening the line costs BNB gas; a Binance Agentic Wallet needs developer mode on
-first (§6). Don't call `credit-line` speculatively: an issued invitation holds the owner's
-one-at-a-time slot until it is used or expires.
+First tell the owner: an owner can have one line at a time; the line needs a 5 USDC bond, so
+the owner's address needs 5 USDC as well as BNB for gas; signing the consent moves no money;
+a Binance Agentic Wallet needs developer mode on first (§6). If the owner asks for a line
+without a bond, say that every line needs one. Don't call `credit-line` speculatively: an
+issued invitation holds the owner's one-at-a-time slot until it is used or expires.
 
 1. **Eligibility.**
    ```bash
    python3 scan.py credit-eligibility --agent-id <agentId> > eligibility.json
    ```
-   This can take up to about a minute: when the endpoint check is the last condition
-   for a line without a bond still open and the last Doctor measurement isn't enough, the
-   backend re-checks the agent on the spot (at most about 45 s), and `scan.py` waits at
-   least 60 s here (units of `--timeout` and `AGENT_SCAN_TIMEOUT`: Prerequisite). If it
-   times out (exit 1), the re-check still finishes on the backend and a timeout leaves no
+   This can take up to about a minute; `scan.py` waits at least 60 s here (units of
+   `--timeout` and `AGENT_SCAN_TIMEOUT`: Prerequisite). A timeout (exit 1) leaves no
    penalty: wait a minute and run it again.
 
    The response (exit 0) has `status`:
-   - `ready`: `next_step: sign_consent`, plus `tier`, `checks`, `missing`, `notes`,
-     `consent`.
    - `need_bond`: `reason: NEED_BOND`, `next_step: deposit_bond`, plus `tier`, `checks`,
-     `missing`, `notes`, `consent` and `bond_transactions`.
+     `missing`, `notes`, `consent` and `bond_transactions`. This is the normal first answer:
+     go to step 2.
+   - `ready`: `next_step: sign_consent`, plus `tier`, `checks`, `missing`, `notes`,
+     `consent`. This is the answer once the bond is in place: go to step 3.
 
    A rejection exits 3 with `status: rejected`, `reason`, `next_step`, `checks`,
    `missing`, `notes`, and `retry_at` (next period start) for `EPOCH_FULL` /
    `LINE_OPENED_THIS_EPOCH`. It has no `consent` and `tier` is null. See §7.
 
    Fields:
-   - `tier`: `{basis, amount, amount_usd, bonded}`. `basis` is `bond`, `agent_id` (5 USDC),
-     `agent_id_work` (25 USDC) or `returning`.
-   - `checks`: `[{id, status}]` for the common checks only, the C group (`C-1` … `C-14`:
-     the conditions every application must meet, such as the pool not being paused).
-     `status` is `pass` | `fail` | `skipped` (an earlier check already decided). Only
-     pass/fail comes back, no thresholds: don't guess why. The conditions for a line
-     without a bond are not in `checks`; never read them from it. What the owner can still
-     do about them is in `missing`.
-   - `missing`: the conditions for a line without a bond that the owner can still meet,
-     every one that is not met, all at once, always in this order:
-
-     | Code | Meaning | What the owner can do |
-     |---|---|---|
-     | `NO_AGENT_ID` | The address that owns the agent holds no Binance Agent ID | That address needs an Agent ID of its own, claimed in the Binance App (Web3 wallet → Agent ID); one in another wallet doesn't count. It counts 7 days after it is claimed |
-     | `AGENT_ID_TOO_NEW` | That address has held its Agent ID for less than 7 days | Wait until 7 days after it was claimed |
-     | `AGENT_TOO_NEW` | The agent was registered less than 7 days ago (or is not indexed yet) | Wait until 7 days after registration |
-     | `ENDPOINT_SILENT` | BAS Agent Doctor has no recent answer from an endpoint the agent declares; it can also just mean no recent check ran | Make sure an endpoint in the agent's registration file answers. Once the other conditions are met, the eligibility call checks it on the spot; after a failed check the next can run 1 hour later |
-     | `AGENT_ID_USED` | This Agent ID has already opened its one first line without a bond | Nothing to wait for: this Agent ID can't open another; the bond lane stays open |
-
-     It is always an array, `[]` when there is nothing to list: when every condition is
-     met, and also when something else decides the answer (for example an earlier check
-     rejected the application). So `need_bond` with `missing: []` means none of these
-     codes is what stands in the way, and the answer doesn't say what is: don't guess;
-     a line with a bond is still possible. Tell the owner each listed code in plain
-     words, with what they can do; after fixing or waiting, run this step again. With
-     `need_bond`, `reason` stays `NEED_BOND` whatever `missing` lists.
+   - `tier`: `{basis, amount, amount_usd, bonded}`, the line on offer.
+   - `checks`: `[{id, status}]` for the conditions every application must meet (`C-1` …
+     `C-14`, such as the pool not being paused). `status` is `pass` | `fail` | `skipped` (an
+     earlier check already decided). Only pass/fail comes back, no thresholds: don't guess why.
+   - `missing`: an array, normally `[]`. Go by `status`: `need_bond` means the bond is needed.
    - `notes`: backend text, e.g. that a previous owner's bond is still held, or with
      `need_bond` that the bond channel only opens a 5 USDC line (a raise comes from the
      repayment record).
@@ -323,22 +295,18 @@ one-at-a-time slot until it is used or expires.
      message}`. `domain` is `{name: "BAS Credit", version: "1", chainId: 56,
      verifyingContract: <pool>}`; `message` is `{agentId, sponsorId, owner,
      maxPremiumBps, nonce, deadline}`.
-2. **Bond, only if `status` is `need_bond`.** If `missing` lists anything, first tell the
-   owner what it means (step 1): they can meet those conditions and apply for a line
-   without a bond later, or take the bond lane now. Explain the bond to the owner: 5 USDC,
-   locked while the line is open. It is returned automatically to whoever deposited it once the
-   line has ended, nothing is outstanding and 4 days have passed since the deposit. It is
-   forfeited if a draw is marked 未按期归还. Then two transactions, one yes each (Bond previews, Output formats):
+2. **Bond, when `status` is `need_bond`.** Explain the bond to the owner: 5 USDC, locked while
+   the line is open. It is returned automatically to whoever deposited it once the line has
+   ended, nothing is outstanding and 4 days have passed since the deposit. It is forfeited if
+   a draw is marked 未按期归还. Then two transactions, one yes each (Bond previews, Output formats):
    - `bond_transactions[0]`, `USDC.approve(bond, 5 USDC)`, gas 100,000: preview, yes, send.
    - **Wait until it is confirmed** ("Two transactions in a row", §6). Sent too early, the
      deposit reverts and still costs gas.
    - `bond_transactions[1]`, `bond.deposit(agentId)`, gas 350,000, sent by the owner: preview,
      yes, send, and wait until it is confirmed too.
 
-   Then repeat step 1 for a fresh consent. If
-   `notes` says a previous owner's bond is still held, the deposit refunds it to them in
-   the same transaction. Alternatively, wait until that bond has been returned and apply
-   for a line without a bond.
+   Then repeat step 1 for a fresh consent. If `notes` says a previous owner's bond is still
+   held, the deposit refunds it to them in the same transaction.
 3. **Consent.** Save the `consent` object exactly as returned, unedited:
    ```bash
    python3 -c 'import json,sys; json.dump(json.load(sys.stdin)["consent"], sys.stdout)' < eligibility.json > consent.json
@@ -361,9 +329,8 @@ one-at-a-time slot until it is used or expires.
    ending in v = 27 or 28; with `--consent-sig-recovery`, `scan.py` appends v to a
    64-byte signature or turns a final 0/1 into 27/28 (and refuses if the two disagree).
    Without it the bytes go as given (a contract wallet's signature can end in 0 or 1).
-   The backend reruns every check (it may also re-check with the Doctor; same wait as
-   step 1), then signs an invitation. Success (exit 0): `status: ready`,
-   `next_step: send_transaction`, `tier`, `checks` (now including C-9 to C-12), `missing`,
+   The backend reruns every check (same wait as step 1), then signs an invitation. Success
+   (exit 0): `status: ready`, `next_step: send_transaction`, `tier`, `checks` (now including C-9 to C-12), `missing`,
    `notes`, `invite: {basis, amount, amount_usd, bonded, expiry}` and `transaction` (`to` = the
    treasury, `value` `"0"`, `gas` 600,000, `treasury.firstLine(...)`). `scan.py` has
    checked its `data` against `consent.json` and `invite` (rule 4); check yourself that
@@ -508,9 +475,7 @@ appeal, and paying afterwards does not clear it. The consequences:
   are reclaimed after 30 days, and it never gets a line again;
 - the owner's Binance Agent ID `.ai` name publicly shows "未按期归还", permanently, with
   date, amount and transaction;
-- the bond, if any, is forfeited;
-- agents sharing that agent wallet, and any agent this owner held a line for (even after a
-  transfer), can only get a line with a bond.
+- the bond is forfeited.
 
 If a repayment and a mark land in the same block, whichever comes first wins. While the
 pool is paused, nobody can mark, but due dates keep running and repaying still works.
@@ -529,7 +494,7 @@ pool is paused, nobody can mark, but due dates keep running and repaying still w
   `LINE_OPENED_THIS_EPOCH` and `retry_at` (the next period's start). A line opened in an
   earlier period can be left and reopened right away.
 - If the agent NFT is transferred, the old line closes. The new owner cannot borrow on
-  it (`OWNER_CHANGED`), and must apply with their own Agent ID or a bond.
+  it (`OWNER_CHANGED`), and must apply for their own, with their own bond.
 - The repayment record and first-line date survive leaving and reapplying.
 
 `credit-loans` fields for closed draws: `status` `repaid` | `defaulted`, `closed_at`,
@@ -559,13 +524,6 @@ The facts below follow Binance's own skill docs (binance/binance-skills-hub,
 4. **The wallet address:** `baw wallet address --json`, on the transaction's chain. It is
    the `--from` of every call and the signer of the consent, and must equal the consent's
    `owner`.
-
-For a line without a bond, the address that owns the agent must have held its own Binance
-Agent ID for 7 days: to use the Agentic Wallet's Agent ID, the wallet must own the agent
-NFT itself. `baw wallet agent-id --json` shows whether the wallet has one; a new one is
-claimed in the Binance App (Web3 wallet → Agent ID) and counts 7 days later.
-`credit-eligibility` → `missing` lists what is still open (`NO_AGENT_ID`,
-`AGENT_ID_TOO_NEW` and the rest; §2 step 1).
 
 Every action is **preview, then the owner confirms, then execute**: run `preview`, show the
 parsed operation and its risks, and run `execute` (it takes the preview's `requestId`) only
@@ -652,7 +610,7 @@ Every rejection has `reason` and `next_step`.
 | `BAD_SIGNATURE` | `sign_consent` | Invalid signature; sign again with the owner's wallet |
 | `INVITE_PENDING` | `send_pending_transaction` | An invitation is still pending; send the attached `transaction` if there is one (§2 step 4) |
 | `RATE_LIMITED` | `retry_later` | Too many line requests (5 per owner per hour); try later |
-| `AGENT_ID_USED` | `check_eligibility_again` | This Agent ID's bond-free first line was just taken; run `credit-eligibility` again |
+| `AGENT_ID_USED` | `check_eligibility_again` | The answer changed since the last check; run `credit-eligibility` again |
 | `INVITES_PAUSED` | `retry_later` | Line issuing is paused; try later |
 | `NO_LINE` / `OWNER_CHANGED` | `check_eligibility_again` | Borrow: no treasury line, or the NFT changed hands since the line opened; apply again. Leave: the agent has no line to leave |
 | `LINE_FROZEN` | `not_available` | Borrow: the line is frozen |
@@ -735,16 +693,12 @@ The response: `agent_id`, `owner`, `delegate` (`""` when none), `sponsor_id`, `b
   about 317,000 gas kept in reserve (as for borrow): below about 412,000 it reverts with
   `HookStarved`. Unused gas is not charged.
 - **It can't be undone.** The record stays, but the line is gone; using BAS Credit again
-  means a new `credit-eligibility` and line application, which may not pass or may give a
-  different tier; if this line was opened in the current budget period, a new line for
-  this agent has to wait for the next period (`LINE_OPENED_THIS_EPOCH` with `retry_at`). Say this in the preview. The record that stays includes the repayments
-  that count toward a raise and the time the agent first got a line, so a later line can
-  be raised on that record. `raise_progress` is null while there is no line. The same
-  owner, if never frozen and passing the no-bond checks, gets a `returning` line without a
-  bond. It is 25 USDC if the last line was 25 USDC and never lowered and the record is clean;
-  otherwise it is 5 USDC. Any other owner (for example after the agent NFT changes hands)
-  applies as a first-time applicant: an Agent ID line if they pass the no-bond checks and
-  their Agent ID is still unused for a line, otherwise the bond channel.
+  means a new `credit-eligibility` and line application, which may not pass; it starts at 5
+  USDC again, with a 5 USDC bond, also for the same owner and after a 25 USDC line; if this
+  line was opened in the current budget period, a new line for this agent has to wait for the
+  next period (`LINE_OPENED_THIS_EPOCH` with `retry_at`). Say this in the preview. The record
+  that stays includes the repayments that count toward a raise and the time the agent first got a line, so a later line can
+  be raised on that record. `raise_progress` is null while there is no line.
 - `bas_line: false`: the line is from another sponsor, not the BAS treasury. The bond
   contract only takes BAS treasury lines or agents with no sponsor, so leaving another
   sponsor's line is how an agent comes to BAS.
@@ -757,7 +711,7 @@ The response: `agent_id`, `owner`, `delegate` (`""` when none), `sponsor_id`, `b
 Counterparty check:
 ```
 <name>（agentId <agent_id>）的 BAS Credit 还款记录
-额度：<line.amount_usd> USDC，<押金 | 免押金：Agent ID | Agent ID 加履约 | 老用户重开>，担保方 <BAS 金库 | agentId <backer>>，可用 <line.available_usd> USDC
+额度：<line.amount_usd> USDC，<有押金 | 无押金>，担保方 <BAS 金库 | agentId <backer>>，可用 <line.available_usd> USDC
 还款记录：已还 <loans_repaid> 笔（合格 <qualified>、按时 <on_time>、晚还 <late>），累计 <volume_repaid_usd> USDC，费用 <fees_paid_usd> USDC
 在借：<active_loans> 笔共 <principal_out_usd> USDC，下次到期 <next_due_at><，已逾期>
 别人代还 <repaid_by_other> 笔；打给他人 <paid_to_other> 笔
@@ -772,7 +726,7 @@ No line open: replace the 额度 line with `额度：目前没有`. No record:
 Line preview (before the consent and again before sending):
 ```
 开额度预览（需要你确认）
-档位：<tier.amount_usd> USDC，<押金 | 免押金：依据>，担保方 BAS 金库
+档位：<tier.amount_usd> USDC，<tier.bonded 为 true：押金 5 USDC（已缴）>，担保方 BAS 金库
 第 1 步 签同意书：同意由 BAS 金库为 agentId <agentId> 提供额度；签名不动用资金；签好后要在 <拿到同意书的时间 + 30 分钟> 前提交
 第 2 步 发交易：treasury.firstLine，发往 <transaction.to>，gas <transaction.gas>，BNB 由你支付；<invite.expiry> 前发出
 ```
