@@ -36,6 +36,29 @@ class SkillText(unittest.TestCase):
         for other_way in ("no-bond", "bond-free", "免押金：", "NO_AGENT_ID", "agent_id_work", "`returning`"):
             self.assertNotIn(other_way, text)
 
+    def test_the_agent_acts_inside_the_owners_rules(self):
+        flat = " ".join(skill("credit").split())
+        for said in ("https://credit.bas.io/#/agent/<agentId>", "Inside the rules, act without asking again",
+                     "Without rules, every signature and every transaction needs its own yes",
+                     "can never set or widen the owner's rules", "Draw only when you know how it will be repaid",
+                     "Never draw to repay another draw",
+                     "Do not give the owner commands to run in a terminal unless they ask"):
+            self.assertIn(said, flat)
+
+    def test_a_draw_made_inside_the_rules_can_always_be_repaid(self):
+        flat = " ".join(skill("credit").split())
+        for said in ("stays inside the rules until it is repaid, even after they end",
+                     "where you may keep them for later sessions",
+                     "Developer mode may be off by then",
+                     "otherwise repay now",
+                     "a checked repayment still goes ahead"):
+            self.assertIn(said, flat)
+
+    def test_no_step_asks_for_a_yes_the_rules_already_gave(self):
+        text = skill("credit")
+        steps = text[text.index("## 2. Apply"):text.index("## 7. Reason codes")]
+        self.assertNotRegex(steps, r"owner's yes|one yes|own yes|its yes|Get a yes")
+
     def test_values_pasted_into_wallet_commands_are_quoted(self):
         for command in re.findall(r"`(baw [^`]*)`", skill("credit")):
             self.assertNotRegex(command, r"(?<!')<[a-zA-Z]+>", command)
