@@ -126,10 +126,12 @@ the owner gives them again or agreed to where you keep them. Whatever the rules 
   count, but never late for its sake. You may not be running then, so before you borrow, make sure
   that something will start you in time, or that the owner will. A draw made inside the rules
   stays inside the rules until it is repaid, even after they end.
-- Developer mode may be off by then: it lapses after 7 days without use, a draw counts only from
-  day 7, and only the owner can turn it on again (§6). Before you borrow, tell the owner the day
-  you will repay. If the mode is off that day, tell them at once: they can turn it on again, or
-  repay on the site.
+- Your wallet will probably be signed out by then, and developer mode may be off. An Agentic Wallet
+  sign-in lasts at most 48 hours, developer mode lapses after 7 days without use, a draw counts only
+  from day 7, and only the owner can bring either back (§6). Before you borrow, tell the owner the
+  day and time you will repay, and that they will have to scan the sign-in code again then. Check
+  both the day before. If either is off, tell them at once: they can sign you in and turn the mode
+  on again, or repay on the site.
 - If a repayment is at risk, tell the owner at once. Anyone can repay.
 - Setting or changing a delegate, turning on developer mode, or moving the agent NFT always needs
   a yes.
@@ -171,7 +173,11 @@ the owner gives them again or agreed to where you keep them. Whatever the rules 
   repayment). The quote's numbers are authoritative.
 - Amounts are minimal-unit strings (`amount`, `principal`, `fee`, `due`) with a
   `*_usd` decimal string beside each (1 USDC counted as 1 USD); show the `_usd` value as "USDC". Times
-  are Unix seconds; show dates with a timezone.
+  are Unix seconds, and `scan.py` puts each one beside it as text with its timezone, under the same
+  name plus `_local`: `due_at` 1798733386 has `due_at_local` `2027-01-01 00:09:46 UTC+08:00`. Tell
+  the owner the `_local` value as it stands, timezone included. Never convert Unix seconds yourself:
+  a wrong due time makes a repayment late. To see which of two moments comes first, compare the
+  numbers (`date +%s` prints the current time).
 
 ### Contracts (BSC mainnet, chain 56)
 
@@ -561,7 +567,9 @@ The facts below follow Binance's own skill docs (binance/binance-skills-hub,
 1. `baw` is installed (`npm install -g @binance/agentic-wallet`) and signed in
    (`baw auth signin --json` returns `qrCodeId` and `urlForWeb`; the owner opens the link or
    scans it with the Binance App and tells you the 6-character pairing code the App shows;
-   then `baw auth verify --qrCodeId '<qrCodeId>' --code '<code>' --json`).
+   then `baw auth verify --qrCodeId '<qrCodeId>' --code '<code>' --json`). The
+   sign-in lasts at most 48 hours, and using the wallet does not extend that: `signInMaxTime` in
+   `baw wallet settings --json` says when it ends. After that the owner has to sign in again.
 2. **The chain is supported:** `baw wallet chains --json` lists BSC mainnet, `56`. If it
    doesn't, `baw` cannot sign or send there: tell the owner, and use another wallet (see
    "Other wallets" at the end of this section).
@@ -704,13 +712,13 @@ On-chain reverts the owner may see:
 Whenever you report on an agent with outstanding draws (`repayment.active_loans` > 0, or
 any credit-borrow / credit-repay result), run
 `credit-loans --agent-id <agentId> --status active` and end with one line per item, using
-`loan_id`, `principal_usd`, `due_at` and `defaultable_at` and comparing with the current
-time:
-- now ≤ `due_at`: `第 <loan_id> 笔 <principal_usd> USDC 将于 <due_at> 到期。`
+`loan_id`, `principal_usd` and the times, comparing `due_at` and `defaultable_at` with the current
+time and showing their `_local` text:
+- now ≤ `due_at`: `第 <loan_id> 笔 <principal_usd> USDC 将于 <due_at_local> 到期。`
 - `due_at` < now ≤ `defaultable_at`:
-  `第 <loan_id> 笔已逾期，宽限期到 <defaultable_at>，之后任何人可将其标记为未按期归还，标记永久有效。`
+  `第 <loan_id> 笔已逾期，宽限期到 <defaultable_at_local>，之后任何人可将其标记为未按期归还，标记永久有效。`
 - now > `defaultable_at`:
-  `第 <loan_id> 笔已逾期，宽限期已于 <defaultable_at> 结束，现在任何人都可将其标记为未按期归还，标记永久有效。`
+  `第 <loan_id> 笔已逾期，宽限期已于 <defaultable_at_local> 结束，现在任何人都可将其标记为未按期归还，标记永久有效。`
 
 `loan_id` is the pool-wide draw number. In English, use the same structure with the
 English wording column.
@@ -764,9 +772,9 @@ Counterparty check:
 <name>（agentId <agent_id>）的 BAS Credit 还款记录
 额度：<line.amount_usd> USDC，<有押金 | 无押金>，担保方 <BAS 金库 | agentId <backer>>，可用 <line.available_usd> USDC
 还款记录：已还 <loans_repaid> 笔（合格 <qualified>、按时 <on_time>、晚还 <late>），累计 <volume_repaid_usd> USDC，费用 <fees_paid_usd> USDC
-在借：<active_loans> 笔共 <principal_out_usd> USDC，下次到期 <next_due_at><，已逾期>
+在借：<active_loans> 笔共 <principal_out_usd> USDC，下次到期 <next_due_at_local><，已逾期>
 别人代还 <repaid_by_other> 笔；打给他人 <paid_to_other> 笔
-未按期归还：无 | 有（<default.at>，<default.amount_usd> USDC，<default.tx 链接>），永久记录
+未按期归还：无 | 有（<default.at_local>，<default.amount_usd> USDC，<default.tx 链接>），永久记录
 owner 地址：无未按期归还记录 | 有未按期归还记录
 提额进度（到 <next_line_usd> USDC）：合格还款 <qualified>/<qualified + qualified_needed><，还需 <days_needed> 天 | <N> 小时 | <N> 分钟><，因晚还不能提额>
 证据：<first_tx / last_tx 链接>
@@ -778,9 +786,9 @@ Report after a step inside the owner's rules (in place of the previews below; on
 hashes when a step has two transactions):
 ```
 已按你定的规则<缴押金 | 开额度 | 借款 | 还款 | 退出额度>：agentId <agentId>
-<借款：<principal_usd> USDC，打到 <to>，费用 <fee_usd> USDC，应还 <due_usd> USDC，到期 <due_at>；我会在 <还款日期> 还清>
+<借款：<principal_usd> USDC，打到 <to>，费用 <fee_usd> USDC，应还 <due_usd> USDC，到期 <due_at_local>；我会在 <还款日期> 还清>
 <还款：第 <loan_id> 笔 <due_usd> USDC 已还清，<按时 | 晚还>，<计入 | 不计入>合格>
-<缴押金：5 USDC；开额度：<amount_usd> USDC；退出额度：押金 <releasable_after> 之后自动退回>
+<缴押金：5 USDC；开额度：<amount_usd> USDC；退出额度：押金 <releasable_after_local> 之后自动退回>
 交易：https://bscscan.com/tx/<hash>
 ```
 
@@ -791,7 +799,7 @@ Line preview (before the consent and again before sending):
 开额度预览（需要你确认）
 档位：<tier.amount_usd> USDC，<tier.bonded 为 true：押金 5 USDC（已缴）>，担保方 BAS 金库
 第 1 步 签同意书：同意由 BAS 金库为 agentId <agentId> 提供额度；签名不动用资金；签好后要在 <拿到同意书的时间 + 30 分钟> 前提交
-第 2 步 发交易：treasury.firstLine，发往 <transaction.to>，gas <transaction.gas>，BNB 由你支付；<invite.expiry> 前发出
+第 2 步 发交易：treasury.firstLine，发往 <transaction.to>，gas <transaction.gas>，BNB 由你支付；<invite.expiry_local> 前发出
 ```
 
 Bond previews (one at a time; the second only after the first is confirmed):
@@ -812,9 +820,9 @@ Borrow preview:
 ```
 借款预览（需要你确认）
 金额 <principal_usd> USDC，打到 <to>
-期限 <term_days> 天：到期 <due_at>，宽限期到 <defaultable_at>（以上链时间为准）
+期限 <term_days> 天：到期 <due_at_local>，宽限期到 <defaultable_at_local>（以上链时间为准）
 费用 <fee_usd> USDC，应还 <due_usd> USDC（提前还也收全额费用）
-计入合格笔数：<是，<qualifies_after> 之后、到期前还才计入 | 否>（早于 qualifies_after 还不计入；晚还虽计入，但会降额并永久不能提额）
+计入合格笔数：<是，<qualifies_after_local> 之后、到期前还才计入 | 否>（早于 qualifies_after 还不计入；晚还虽计入，但会降额并永久不能提额）
 交易：pool.borrow，发往 <transaction.to>，gas 上限至少 <transaction.gas>
 回复"确认"才会发出。
 ```
@@ -823,7 +831,7 @@ Repay preview:
 ```
 还款预览（需要你确认）
 第 <loan_id> 笔：应还 <due_usd> USDC（本金 <principal_usd> + 费用 <fee_usd>），一次还清
-时间：<已过 <qualifies_after> 且未到期：计入合格 | <qualifies_after> 之前：现在还不计入合格 | 期限短于合格持有期：不会计入合格 | 已过到期日：记为晚还 | 已过宽限期：随时可能被标记>
+时间：<已过 <qualifies_after_local> 且未到期：计入合格 | <qualifies_after_local> 之前：现在还不计入合格 | 期限短于合格持有期：不会计入合格 | 已过到期日：记为晚还 | 已过宽限期：随时可能被标记>
 <接口没给 qualifies_after 时加一句：合格时间按借出后 7 天估算，以接口为准>
 共两笔交易，逐笔确认：
 第 1 笔：USDC.approve(pool, <due_usd> USDC)，发往 <transactions[0].to>，gas <transactions[0].gas>；只授权，不转走 USDC
@@ -849,7 +857,7 @@ Leave preview:
 ```
 退出额度预览（需要你确认，退出后不能撤回）
 agentId <agent_id>：<line_usd> USDC 额度全部退回<BAS 金库 | 担保方 agentId <sponsor_id>>；还款记录保留，再用需要重新申请
-押金：<无 | <bond.amount_usd> USDC，<releasable_after> 之后由定时任务自动退回 <bond.depositor>>
+押金：<无 | <bond.amount_usd> USDC，<releasable_after_local> 之后由定时任务自动退回 <bond.depositor>>
 交易：pool.leave，发往 <transaction.to>，从 owner 或代理地址发出，gas 上限至少 <transaction.gas>
 回复"确认"才会发出。
 ```

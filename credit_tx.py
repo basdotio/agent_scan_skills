@@ -9,6 +9,7 @@ import json
 import re
 import sys
 import time
+from datetime import datetime
 from decimal import Decimal, localcontext
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
@@ -63,6 +64,10 @@ _DATA_RE = re.compile(r"0x[0-9a-fA-F]+")
 _CALLDATA_RE = re.compile(r"0[xX][0-9a-fA-F]{72,}|[0-9a-fA-F]{79,}")
 # A transaction or typed data written as JSON inside a string.
 _JSON_REQUEST_RE = re.compile(r"""["']\s*(?:to|primaryType|verifyingContract)\s*\\*["']\s*:""", re.IGNORECASE)
+# Times in the answers are Unix seconds: ten digits, 2001 to 2286.
+_UNIX_TIME_RE = re.compile(r"[1-9][0-9]{9}")
+TIME_KEYS = ("at", "expiry", "as_of_time")
+TIME_SUFFIXES = ("_at", "_after", "_until")
 _NOT_ALNUM_RE = re.compile(r"[^a-z0-9]")
 # Names are chosen by agents, not by the backend, and an all-hex one is still a name.
 NAME_KEYS = {"name", "query"}
@@ -235,6 +240,40 @@ def trim(data: Dict[str, Any]) -> Dict[str, Any]:
         return {k: tx[k] for k in TX_FIELDS if k in tx} if isinstance(tx, dict) else tx
     return {k: v if k not in TX_KEYS else [fields(t) for t in v] if isinstance(v, list) else fields(v)
             for k, v in data.items()}
+
+
+def _is_time_key(key: str) -> bool:
+    return key in TIME_KEYS or key.endswith(TIME_SUFFIXES)
+
+
+def _local_time(value: Any) -> Optional[str]:
+    """`2027-01-01 00:09:46 UTC+08:00` for Unix seconds, or None when the value isn't a time."""
+    if isinstance(value, bool) or not isinstance(value, (int, str)) or not _UNIX_TIME_RE.fullmatch(str(value)):
+        return None
+    when = datetime.fromtimestamp(int(value)).astimezone()
+    offset = when.strftime("%z")
+    return f"{when:%Y-%m-%d %H:%M:%S} UTC{offset[:3]}:{offset[3:5]}"
+
+
+def with_local_times(value: Any) -> Any:
+    """A copy with `<key>_local` after every time, in this computer's timezone, for people to read.
+
+    What gets signed or sent (`TX_KEYS`, `consent`) stays exactly as it was checked. A
+    `<key>_local` that the backend sends is dropped: only the number it belongs to counts.
+    """
+    if isinstance(value, list):
+        return [with_local_times(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    out: Dict[str, Any] = {}
+    for key, item in value.items():
+        if key.endswith("_local") and _is_time_key(key[:-len("_local")]):
+            continue
+        out[key] = item if key in TX_KEYS or key == "consent" else with_local_times(item)
+        text = _local_time(item) if _is_time_key(key) else None
+        if text is not None:
+            out[f"{key}_local"] = text
+    return out
 
 
 def _same_agent(data: Dict[str, Any], agent_id: str) -> None:

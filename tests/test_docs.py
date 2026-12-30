@@ -49,10 +49,17 @@ class SkillText(unittest.TestCase):
         flat = " ".join(skill("credit").split())
         for said in ("stays inside the rules until it is repaid, even after they end",
                      "where you may keep them for later sessions",
-                     "Developer mode may be off by then",
+                     "Your wallet will probably be signed out by then, and developer mode may be off",
                      "otherwise repay now",
                      "a checked repayment still goes ahead"):
             self.assertIn(said, flat)
+
+    def test_the_owner_hears_what_can_go_wrong_before_money_moves(self):
+        flat = " ".join(skill("credit").split())
+        for said in ("sign-in lasts at most 48 hours", "`signInMaxTime`", "`due_at_local`",
+                     "Never convert Unix seconds yourself"):
+            self.assertIn(said, flat)
+        self.assertNotRegex(flat, r"(?i)audit|审计")
 
     def test_no_step_asks_for_a_yes_the_rules_already_gave(self):
         text = skill("credit")

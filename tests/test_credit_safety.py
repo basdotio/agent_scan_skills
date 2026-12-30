@@ -20,6 +20,9 @@ from typing import Any, Callable, Dict, List, Tuple
 
 import credit_fixtures as fx
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import credit_tx  # noqa: E402
+
 SCAN_PATH = Path(__file__).resolve().parent.parent / "scan.py"
 PROXY_VARS = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
 EVIL = "0x" + "66" * 20
@@ -138,7 +141,7 @@ class CreditSafety(unittest.TestCase):
     def check(self, args: List[str], good: Dict[str, Any], changes: Dict[str, Change], code: int = 0) -> None:
         exit_code, out, err = self.run_scan(args, good, code)
         self.assertEqual(exit_code, 3 if code else 0, err)
-        self.assertEqual(json.loads(out)["data"] if code else json.loads(out), good)
+        self.assertEqual(json.loads(out)["data"] if code else json.loads(out), credit_tx.with_local_times(good))
 
         def broken(change: Change) -> Tuple[int, str, str]:
             data = copy.deepcopy(good)
@@ -294,7 +297,7 @@ class CreditSafety(unittest.TestCase):
         code, out, err = self.run_scan(["credit-borrow", "--agent-id", fx.AGENT, "--amount", "5", "--term-days", "14",
                                         "--to", fx.OWNER], data)
         self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out), fx.borrow() | {"due_at": data["due_at"]})
+        self.assertEqual(json.loads(out), credit_tx.with_local_times(fx.borrow() | {"due_at": data["due_at"]}))
 
     def test_an_edited_consent_file_sends_nothing(self):
         for name, change in {"another agent": put("message.agentId", "1"),

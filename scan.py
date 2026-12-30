@@ -163,6 +163,11 @@ def emit(data):
     print(text.encode("utf-8", "replace").decode("utf-8"))  # a lone surrogate can't be printed
 
 
+def emit_credit(data):
+    """Print a credit answer with each time also as text, so nobody converts Unix seconds by hand."""
+    emit(credit_tx.with_local_times(data))
+
+
 def split_csv(value):
     if not value:
         return None
@@ -399,7 +404,7 @@ def call_credit(base: str, method: str, path: str, timeout: float,
     data = _verify(check_rejected, data, path)
     print(f"error: backend rejected {method} {CREDIT_PATH + path}: "
           f"{credit_tx.brief(data.get('reason') or env.get('msg') or '(no reason)')}", file=sys.stderr)
-    emit({"ok": False, "reason": data.get("reason"), "next_step": data.get("next_step"), "data": data})
+    emit_credit({"ok": False, "reason": data.get("reason"), "next_step": data.get("next_step"), "data": data})
     sys.exit(CREDIT_REJECTED_EXIT)
 
 
@@ -519,20 +524,20 @@ def _u_amount(value: str) -> str:
 def cmd_credit_check(a):
     """GET /agent/credit/check: one record for agent_id, {query, agents} otherwise."""
     query = {"agent_id": a.agent_id, "address": a.address, "name": a.name}
-    emit(_without_score(call_credit(a.base, "GET", "/check", a.timeout, query=query)))
+    emit_credit(_without_score(call_credit(a.base, "GET", "/check", a.timeout, query=query)))
 
 
 def cmd_credit_loans(a):
     """GET /agent/credit/loans: {total, items}, newest first (items carry qualifies_after)."""
-    emit(call_credit(a.base, "GET", "/loans", a.timeout, query={
+    emit_credit(call_credit(a.base, "GET", "/loans", a.timeout, query={
         "agent_id": a.agent_id, "status": a.status, "page": a.page, "page_size": a.page_size,
     }))
 
 
 def cmd_credit_eligibility(a):
     """GET /agent/credit/eligibility: status ready / need_bond (exit 0) or rejected (exit 3)."""
-    emit(call_credit(a.base, "GET", "/eligibility", a.timeout, query={"agent_id": a.agent_id},
-                     check=lambda d: credit_tx.check_eligibility(d, a.agent_id)))
+    emit_credit(call_credit(a.base, "GET", "/eligibility", a.timeout, query={"agent_id": a.agent_id},
+                            check=lambda d: credit_tx.check_eligibility(d, a.agent_id)))
 
 
 def cmd_credit_line(a):
@@ -547,7 +552,7 @@ def cmd_credit_line(a):
     except credit_tx.Mismatch as e:
         fail(str(e))
     body = {"agent_id": a.agent_id, "consent": consent, "consent_sig": sig}
-    emit(call_credit(
+    emit_credit(call_credit(
         a.base, "POST", "/line", a.timeout, body=body,
         check=lambda d: credit_tx.check_line(d, a.agent_id, consent, required=True),
         check_rejected=lambda d: credit_tx.check_line(d, a.agent_id, consent, required=False)))
@@ -555,29 +560,29 @@ def cmd_credit_line(a):
 
 def cmd_credit_borrow(a):
     """GET /agent/credit/tx/borrow: quote + transaction; `amount` goes in minimal units."""
-    emit(call_credit(a.base, "GET", "/tx/borrow", a.timeout, query={
+    emit_credit(call_credit(a.base, "GET", "/tx/borrow", a.timeout, query={
         "agent_id": a.agent_id, "amount": a.amount, "term_days": a.term_days, "to": a.to,
     }, check=lambda d: credit_tx.check_borrow(d, a.agent_id, a.amount, a.term_days, a.to)))
 
 
 def cmd_credit_repay(a):
     """GET /agent/credit/tx/repay: amount due, qualifies_after + transactions [approve, repay]."""
-    emit(call_credit(a.base, "GET", "/tx/repay", a.timeout, query={"loan_id": a.loan_id},
-                     check=lambda d: credit_tx.check_repay(d, a.loan_id, a.agent_id)))
+    emit_credit(call_credit(a.base, "GET", "/tx/repay", a.timeout, query={"loan_id": a.loan_id},
+                            check=lambda d: credit_tx.check_repay(d, a.loan_id, a.agent_id)))
 
 
 def cmd_credit_delegate(a):
     """GET /agent/credit/tx/delegate: unsigned pool.setDelegate for the NFT owner (--clear sends 0x0)."""
     delegate = ZERO_ADDRESS if a.clear else a.delegate
-    emit(call_credit(a.base, "GET", "/tx/delegate", a.timeout, query={
+    emit_credit(call_credit(a.base, "GET", "/tx/delegate", a.timeout, query={
         "agent_id": a.agent_id, "delegate": delegate,
     }, check=lambda d: credit_tx.check_delegate(d, a.agent_id, delegate)))
 
 
 def cmd_credit_leave(a):
     """GET /agent/credit/tx/leave: line handed back, bond refund time + unsigned pool.leave."""
-    emit(call_credit(a.base, "GET", "/tx/leave", a.timeout, query={"agent_id": a.agent_id},
-                     check=lambda d: credit_tx.check_leave(d, a.agent_id)))
+    emit_credit(call_credit(a.base, "GET", "/tx/leave", a.timeout, query={"agent_id": a.agent_id},
+                            check=lambda d: credit_tx.check_leave(d, a.agent_id)))
 
 
 def add_credit_parsers(sub, common):

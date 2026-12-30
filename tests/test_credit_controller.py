@@ -80,6 +80,7 @@ class CreditControllerCommands(unittest.TestCase):
         self.server.envelope = envelope
         env = {k: v for k, v in os.environ.items() if k not in PROXY_VARS}
         env.pop("AGENT_SCAN_API_BASE", None)
+        env["TZ"] = "Asia/Singapore"
         proc = subprocess.run([sys.executable, str(SCAN_PATH), "--base", self.base, *args],
                               capture_output=True, text=True, env=env, timeout=30)
         return proc.returncode, proc.stdout, proc.stderr
@@ -121,7 +122,8 @@ class CreditControllerCommands(unittest.TestCase):
     def test_leave_sends_the_agent(self):
         code, out, err = self.run_scan(["credit-leave", "--agent-id", "3072"], self.ok(LEAVE_QUOTE))
         self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out), LEAVE_QUOTE)
+        bond = {**LEAVE_QUOTE["bond"], "releasable_after_local": "2026-12-04 02:53:23 UTC+08:00"}
+        self.assertEqual(json.loads(out), {**LEAVE_QUOTE, "bond": bond})
         self.assertEqual(self.server.seen, [("/agent/credit/tx/leave", {"agent_id": "3072"})])
 
     def test_leave_argument_errors_send_nothing(self):
@@ -130,6 +132,13 @@ class CreditControllerCommands(unittest.TestCase):
                 code, _, _ = self.run_scan(args, self.ok(LEAVE_QUOTE))
                 self.assertEqual(code, 2)
                 self.assertEqual(self.server.seen, [])
+
+    def test_a_rejection_says_when_to_try_again_in_words(self):
+        envelope = {"code": 1, "status": "failed", "msg": "Rejected",
+                    "data": {"reason": "EPOCH_FULL", "next_step": "wait", "retry_at": 1799229586}}
+        code, out, _ = self.run_scan(["credit-leave", "--agent-id", "3072"], envelope)
+        self.assertEqual(code, 3)
+        self.assertRegex(json.loads(out)["data"]["retry_at_local"], r"^2027-01-06 \d\d:\d\d:46 UTC\+08:00$")
 
     def test_rejections_exit_3_with_reason_and_next_step(self):
         cases = (
