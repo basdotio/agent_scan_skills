@@ -48,7 +48,8 @@ import urllib.request
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Callable, Dict, Optional
 
-import credit_tx                    # both sit next to this file in the clone
+import agent_register               # these three sit next to this file in the clone
+import credit_tx
 from scan_http import is_unprotected, open_url
 
 
@@ -434,7 +435,7 @@ def _uint_id(value: str) -> str:
 def _address(value: str) -> str:
     v = value.strip()
     if not _ADDRESS_RE.fullmatch(v):
-        raise argparse.ArgumentTypeError(f"expected a 0x-prefixed 20-byte address, got {value!r}")
+        raise argparse.ArgumentTypeError("expected a 0x-prefixed 20-byte address")  # may be a key: not repeated
     return v
 
 
@@ -585,6 +586,19 @@ def cmd_credit_leave(a):
                             check=lambda d: credit_tx.check_leave(d, a.agent_id)))
 
 
+def cmd_credit_register(a):
+    """Unsigned registry.register(string), built here; first asks what the wallet holds already."""
+    held = None if a.another or not a.owner else call_credit(a.base, "GET", "/check", a.timeout, query={"address": a.owner})
+    try:
+        out = agent_register.answer(a.owner, a.name, a.description, held)
+    except ValueError as e:
+        fail(str(e))
+    emit(out)
+    if not out["ok"]:
+        print("error: this wallet owns or is linked to an agent already (see data.agents)", file=sys.stderr)
+        sys.exit(CREDIT_REJECTED_EXIT)
+
+
 def add_credit_parsers(sub, common):
     """Register the credit-* subcommands (backend routes agent/credit/...)."""
     s = sub.add_parser("credit-check", parents=[common],
@@ -655,6 +669,8 @@ def add_credit_parsers(sub, common):
                        help="unsigned pool.leave (owner or delegate): end the line, no loan may be open")
     s.add_argument("--agent-id", dest="agent_id", type=_uint_id, required=True)
     s.set_defaults(func=cmd_credit_leave)
+
+    agent_register.add_parser(sub, common, _address, cmd_credit_register)
 
 
 # ── argument parser ────────────────────────────────────────────────────────

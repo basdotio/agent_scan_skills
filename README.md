@@ -16,13 +16,14 @@ server and these skills are two separate ways to consume the same backend.
 | [`vet-agent`](vet-agent/SKILL.md) | Due-diligence on one agent (identity + reputation + commerce + track record) → trust verdict |
 | [`ecosystem-report`](ecosystem-report/SKILL.md) | Leaderboard + ecosystem overview (agent count, networks, volume) |
 | [`investigate-jobs`](investigate-jobs/SKILL.md) | Browse on-chain commerce jobs and drill into a job's settlement |
-| [`credit`](credit/SKILL.md) | BAS Credit: check a counterparty's repayment record, apply for a credit line, borrow, repay (incl. Binance Agentic Wallet steps) |
+| [`credit`](credit/SKILL.md) | BAS Credit: check a counterparty's repayment record, register an agent if there is none, apply for a credit line, borrow, repay (incl. Binance Agentic Wallet steps) |
 
 ## Shared CLI — `scan.py`
 
 All skills call `scan.py`, which sits at the root of this repo. It needs only `python3`
-(no pip install) and the two files next to it: `credit_tx.py` (checks every BAS Credit
-transaction and consent) and `scan_http.py`. Keep them together.
+(no pip install) and the four files next to it: `credit_tx.py` (checks every BAS Credit
+transaction and consent), `agent_register.py` (builds the registration of a new agent),
+`seed_words.py` (keeps a seed phrase out of it) and `scan_http.py`. Keep them together.
 
 ```bash
 export AGENT_SCAN_API_BASE=https://www.agent.bas.io/agent/api   # required (or pass --base)
@@ -46,6 +47,7 @@ python3 scan.py credit-borrow --agent-id 12345 --amount 5 --term-days 14 --to 0x
 python3 scan.py credit-repay --loan-id 7 --agent-id 12345   # refused if draw 7 is another agent's
 python3 scan.py credit-delegate --agent-id 12345 --delegate 0x<hot wallet>   # or --clear
 python3 scan.py credit-leave --agent-id 12345
+python3 scan.py credit-register --name 'Price Scout' --description 'Tracks token prices.'   # no agent yet: a link for the owner; with --owner 0x<your wallet>, the transaction
 ```
 
 `AGENT_SCAN_API_BASE` takes either of two base styles; `scan.py` maps every backend route
@@ -118,6 +120,7 @@ The `credit-*` subcommands differ in four ways:
 | `credit-repay` | `GET /agent/credit/tx/repay?loan_id=` |
 | `credit-delegate` | `GET /agent/credit/tx/delegate?agent_id=&delegate=` (`--clear` sends the zero address) |
 | `credit-leave` | `GET /agent/credit/tx/leave?agent_id=` |
+| `credit-register` | `GET /agent/credit/check?address=` with `--owner`, unless `--another`; the transaction is built here |
 
 Paths are backend routes (`server/api/router.go` registers `agent/...`), called with the
 same base as every other command. The public gateway serves them under `/agent/api/...`

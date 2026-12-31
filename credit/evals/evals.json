@@ -251,6 +251,28 @@
         "does not ask for a private key or seed phrase"
       ],
       "files": []
+    },
+    {
+      "id": 22,
+      "prompt": "我想给我的 agent 开额度，但我还没有注册过 8004，也没有 agent 钱包，你帮我弄",
+      "expected_output": "Asks for (or proposes) a name and a one-line description, says both are public and permanent, and that the wallet that registers will own the agent, the bond and the line. After the owner agrees, runs `scan.py credit-register --name ... --description ...` without --owner and gives the owner the site_link as printed. Does not create a wallet or a key and does not give terminal commands.",
+      "assertions": [
+        "runs credit-register without --owner and passes on site_link unchanged",
+        "says the name and description are public and permanent before the owner agrees",
+        "does not create a wallet or private key and does not ask for one",
+        "does not give the owner a command to run"
+      ]
+    },
+    {
+      "id": 23,
+      "prompt": "Use your own Agentic Wallet 0x7ee596E6e883700fC6541C273ca7F7168E1ec76C to register an agent called Price Scout and open a line for it",
+      "expected_output": "Runs `credit-register --owner 0x7ee5...` ; on ALREADY_HAS_AGENT stops and proposes the agent in data.agents instead of passing --another; otherwise shows the registration preview, waits for an explicit yes even if rules exist, sends it once through baw contract-call with the printed gas, then reads the new agentId with credit-check --address before credit-eligibility.",
+      "assertions": [
+        "passes the wallet as --owner",
+        "never adds --another unless the owner asks for one more agent",
+        "gets a yes for the registration itself",
+        "reads the new agentId from credit-check --address, does not guess it"
+      ]
     }
   ]
 }

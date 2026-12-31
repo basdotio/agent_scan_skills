@@ -28,6 +28,7 @@ CONTRACT = "0x3333333333333333333333333333333333333333"
 CONSENT = fx.consent()
 # Routes whose answer carries a transaction, which scan.py checks; every other route gets {}.
 ANSWERS = {
+    "/agent/credit/check": lambda: {"agents": []},
     "/agent/credit/eligibility": fx.eligibility,
     "/agent/credit/line": fx.line,
     "/agent/credit/tx/borrow": lambda: fx.borrow(to=WALLET),
@@ -57,6 +58,8 @@ COMMANDS: Dict[str, Tuple[List[str], List[str]]] = {
     "credit-repay": (["--loan-id", "7"], ["/agent/credit/tx/repay"]),
     "credit-delegate": (["--agent-id", "12345", "--delegate", WALLET], ["/agent/credit/tx/delegate"]),
     "credit-leave": (["--agent-id", "12345"], ["/agent/credit/tx/leave"]),
+    "credit-register": (["--owner", WALLET, "--name", "Scout", "--description", "Tracks prices."],
+                        ["/agent/credit/check"]),
 }
 SEMANTIC_SEARCH = (["search", "--semantic", "crypto prices"], ["/agent/identity/search/semantic"])
 BACKEND_ROUTES = {r for _, routes in [*COMMANDS.values(), SEMANTIC_SEARCH] for r in routes}

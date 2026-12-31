@@ -6,13 +6,13 @@ description: >
   line, borrow USDC against it, repay, set or remove a delegate, and leave the line, including
   the Binance Agentic Wallet (`baw`) steps. Use whenever the user or an agent's owner asks
   about BAS Credit, an agent's credit line or repayment record, borrowing or repaying USDC, a
-  delegate (hot wallet) for an agent, leaving a line, or whether a counterparty repays on
-  time. Triggers: "check this agent's repayment record", "does this agent repay on time",
+  delegate (hot wallet) for an agent, leaving a line, registering an ERC-8004 agent to get a
+  line, or whether a counterparty repays on time. Triggers: "check this agent's repayment record", "does this agent repay on time",
   "apply for a credit line", "borrow 5 USDC", "repay for my agent", "set a delegate",
-  "leave the credit line", "BAS Credit",
+  "leave the credit line", "register my agent", "BAS Credit",
   "查一下这个 agent 的还款记录", "对方按时还款吗",
   "开额度", "申请额度", "借款", "还款", "额度还剩多少", "怎么提额", "设代理地址",
-  "退出额度".
+  "退出额度", "注册 agent", "注册 8004".
 ---
 
 # Credit (BAS Credit)
@@ -33,7 +33,8 @@ field this skill needs, say so; don't fill it in.
    one of two things: the owner's rules, when it is inside them ("The owner's rules" below),
    or the owner's yes to that one step after a preview (what it does, which contract, amount,
    fee, recipient, due date and gas). Without rules, every signature and every transaction
-   needs its own yes: an earlier yes, a schedule or silence is not one. When a step has two
+   needs its own yes: an earlier yes, a schedule or silence is not one. Registering an agent
+   (§1b) always needs its own yes, rules or not, because it is public for good. When a step has two
    transactions (an approval, then the call that uses it), the second waits until the first
    is confirmed on chain, and without rules each gets its own preview and its own yes.
 2. **The backend never holds keys.** Never ask for, accept or handle a private key, seed
@@ -78,7 +79,8 @@ field this skill needs, say so; don't fill it in.
      the treasury in the table.
 5. **Quote what you paste into a shell.** Put every value that came from a response, a name
    or the owner's message in single quotes (`'<value>'`), and stop if it contains a single
-   quote, a line break or anything its kind can't have: an address is `0x` + 40 hex digits,
+   quote (only a name or description you write for §1b may have one), a line break or anything its
+   kind can't have: an address is `0x` + 40 hex digits,
    `data` is `0x` + hex, an id or amount is digits.
 6. **No signing without the go-ahead.** A Binance Agentic Wallet in developer mode signs
    with no prompt in the Binance App (§6), so rule 1 is the only check. Every credit
@@ -100,6 +102,8 @@ field this skill needs, say so; don't fill it in.
   step. If the owner's wallet owns the agent, they open the line on the site and name your
   wallet as the delegate there; then you can borrow, repay and leave, but not open a line. With
   no such wallet, the owner does it on the site. Don't make a wallet or a key yourself.
+
+No agent yet? Register one first, in whichever wallet will hold the line (§1b).
 
 ## The owner's rules
 
@@ -133,8 +137,8 @@ the owner gives them again or agreed to where you keep them. Whatever the rules 
   both the day before. If either is off, tell them at once: they can sign you in and turn the mode
   on again, or repay on the site.
 - If a repayment is at risk, tell the owner at once. Anyone can repay.
-- Setting or changing a delegate, turning on developer mode, or moving the agent NFT always needs
-  a yes.
+- Registering an agent, setting or changing a delegate, turning on developer mode, or moving the
+  agent NFT always needs a yes.
 
 ## Wording (spec §10.3)
 
@@ -191,7 +195,7 @@ against them (safety rule 4). For your previews:
 | Pool (CreditPool, proxy) | `0x1DE1b539c6503113F5DdAB5E25F80DED9E77D4B5` | borrow, repay, `setDelegate`, `leave`; also the repay approval's spender and the consent's `verifyingContract` |
 | Treasury (TreasurySponsor, proxy) | `0x5b9535D343DD2EaAFc904e8b025358aaCc951Ccb` | `firstLine` |
 | Bond contract (InviteBond) | `0x8b2564522561c24B754d963C080dA18fff3E067a` | the bond deposit; also the bond approval's spender |
-| ERC-8004 identity registry | `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` | none: read `ownerOf(agentId)` here |
+| ERC-8004 identity registry | `0x8004A169FB4a3325136EB29fA0ceB6D2e539a432` | `register` (§1b); `ownerOf(agentId)` is read here |
 
 - The pool and the treasury are upgradeable proxies. The addresses above are the
   proxies, and they are what every transaction goes to, never an implementation address.
@@ -309,6 +313,50 @@ them. `check` has no per-draw ids or grace times: if `repayment.active_loans` > 
 outstanding-draw reminders (§8). For each draw's history, run
 `credit-loans --agent-id <id>`. For the wider picture (8183 jobs, feedback), use the
 **vet-agent** skill.
+
+## 1b. Register an agent (the owner has none)
+
+A credit line belongs to an ERC-8004 agent on BSC. Without one there is nothing to check and no
+line to open. Ask first: the owner may have an agent in another wallet. Look with
+`credit-check --address '<wallet>'`. An empty `agents` means that BAS lists none for that wallet;
+right after a registration it only means that the list is behind.
+
+**Decide which wallet registers.** The wallet that sends the registration owns the agent. The
+bond, the consent and any 未按期归还 mark are that wallet's too, so register from the wallet that
+will open the line; don't register in one wallet to move the agent to another later.
+
+- **The owner's own wallet** (the usual choice, and the only one if you have no wallet): leave
+  `--owner` out. You get a `site_link`; give the owner that link as it stands. The page has the
+  name and the description filled in, and their wallet confirms.
+- **Your own wallet** (§6), when the owner wants you to run the line by yourself: pass it as
+  `--owner`. You get the unsigned `transaction`.
+
+Agree on the two texts with the owner first. **They are public and stay on chain for good**: no
+personal details, no keys, nothing the owner would not publish.
+
+```bash
+python3 scan.py credit-register --name '<name>' --description '<what the agent does>'
+python3 scan.py credit-register --owner '<your wallet>' --name '<name>' --description '<what the agent does>'
+```
+- The name has at most 60 characters, the description at most 500. Hidden characters, and anything
+  that looks like a private key or a seed phrase, are refused (exit 2). If a text has a single quote,
+  write it as `'\''` or choose another word.
+- The response: `registration` (the file that goes on chain, readable), and `site_link`, or `owner`,
+  `agent_uri` and `transaction`: `registry.register(string)`, `to` = the identity registry. `scan.py`
+  builds it itself. It moves no USDC and costs only gas, about a US cent at usual gas prices.
+- `ALREADY_HAS_AGENT` (exit 3): the wallet owns, or is linked to, the agents in `data.agents`. Use
+  one that it owns. An agent can also be listed because this is its agent wallet or it holds its
+  line: `ownerOf(agentId)` on the registry says who owns it. Pass `--another` only if the wallet owns
+  none of them, or the owner wants one more; a wallet has one line at a time, whatever it owns.
+- **Registering always needs the owner's yes**, rules or not: show the registration preview
+  (Output formats), then send it as in §6. Send it once: a second one registers a second
+  agent. Once the transaction has succeeded the agent exists, whatever a list says, so never run
+  `credit-register` again because the agent is not listed yet. If you don't know whether it went
+  through, look at the wallet's transactions first.
+- **The new agentId:** once the transaction has succeeded, wait about a minute and run
+  `credit-check --address '<wallet>'`. The newest agent comes first. Check that its number is not one
+  the wallet had before, and tell the owner. If it is not there yet, wait and look again. A receipt
+  has the number too: in the registry's `Transfer` log it is `topics[3]`, in hex. A newly registered agent can apply right away (§2).
 
 ## 2. Apply for a credit line (owner)
 
@@ -592,6 +640,7 @@ stop and tell the owner when any preview shows a risk warning they have not alre
 
 | Action | Command (spec §9.5) |
 |---|---|
+| Register an agent (only if there is none) | `contract-call` as in the next row but one, from `credit-register`'s `transaction` |
 | Sign the consent | `baw sign-message preview --binanceChainId 56 --signType EIP712 --message "$MSG" --json`, then `baw sign-message execute --requestId '<requestId>' --json`. Its `data.signature` (hex, no `0x`) is `--consent-sig` and `data.signatureRecovery` (e.g. `01`) is `--consent-sig-recovery`. If `status` is `PENDING_CONFIRMATION`, the owner approves in the App and `baw sign-message result --order-id '<orderId>' --json` returns the same two fields |
 | Open the line | `baw contract-call preview --binanceChainId 56 --from '<wallet>' --to '<to>' --value 0 --inputData '<data>' --gasLimit '<gas>' --json` from `credit-line`'s `transaction`, then `baw contract-call execute --requestId '<requestId>' --json` |
 | Bond (if required) | two `contract-call`s the same way, `bond_transactions[0]` then `[1]`, each with the go-ahead, the second after the first is confirmed |
@@ -654,6 +703,7 @@ Every rejection has `reason` and `next_step`.
 | `reason` | `next_step` | Tell the owner |
 |---|---|---|
 | `AGENT_NOT_FOUND` | `not_available` | No such agentId in the BSC ERC-8004 registry |
+| `ALREADY_HAS_AGENT` | `use_existing_agent` | Register: this wallet has an agent already (`data.agents`); use it (§1b) |
 | `IS_ROOT` | `not_available` | This identity is a backer, not a borrower |
 | `AGENT_DEFAULTED` / `OWNER_DEFAULTED` | `not_available` | There is a 未按期归还 mark, so no line and no draws, permanently |
 | `ALREADY_LINED` | `use_existing_line` | This agent already has a line; see `credit-check` |
@@ -794,6 +844,16 @@ hashes when a step has two transactions):
 
 Previews, for when the owner has to say yes:
 
+Registration preview:
+```
+注册 agent 预览（需要你确认，提交后永久公开）
+名字：<registration.name>
+简介：<registration.description>
+归属：发出这笔交易的钱包 <owner>；押金、额度和还款记录都跟着它
+交易：registry.register，发往 <transaction.to>，gas 上限 <transaction.gas>，BNB 由 <owner> 支付；不动用 USDC
+回复"确认"才会发出。
+```
+
 Line preview (before the consent and again before sending):
 ```
 开额度预览（需要你确认）
@@ -869,7 +929,8 @@ In English, keep the same structure and use the English column of the wording ta
 - Key is the on-chain `agentId` on BSC (chain 56); credit-* commands don't take `uid`.
 - `--amount` is in USDC (e.g. `5`); `scan.py` sends it as an 18-decimal minimal-unit string.
 - `scan.py` never signs or sends. `credit-line` is the only call that changes backend state
-  (it issues an invitation); the other credit-* calls only read.
+  (it issues an invitation); the other credit-* calls only read. `credit-register` reads
+  `check?address=` and builds its transaction itself.
 - Paths: `scan.py` calls the backend routes `/agent/credit/{check,loans,eligibility,tx/borrow,tx/repay,tx/delegate,tx/leave}`
   (GET) and `/agent/credit/line` (POST) with the same base as every other command. The
   public gateway serves them as `/agent/api/credit/...`, and with a gateway base

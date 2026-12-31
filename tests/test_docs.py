@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import agent_register  # noqa: E402
 import credit_tx  # noqa: E402
 
 SKILLS = ("find-agent", "vet-agent", "ecosystem-report", "investigate-jobs", "credit")
@@ -22,7 +23,8 @@ class SkillText(unittest.TestCase):
     def test_contract_table_is_what_scan_py_pins(self):
         text = skill("credit")
         for label, address in (("USDC (Binance-Peg", credit_tx.USDC), ("Pool (CreditPool", credit_tx.POOL),
-                               ("Treasury (Treasury", credit_tx.TREASURY), ("Bond contract", credit_tx.BOND)):
+                               ("Treasury (Treasury", credit_tx.TREASURY), ("Bond contract", credit_tx.BOND),
+                               ("ERC-8004 identity registry", agent_register.REGISTRY)):
             self.assertRegex(text, rf"\| {re.escape(label)}[^|]*\| `{address}` \|")
         self.assertIn(f"`{credit_tx.SPONSOR_ID}`", text)
 
@@ -65,6 +67,18 @@ class SkillText(unittest.TestCase):
         text = skill("credit")
         steps = text[text.index("## 2. Apply"):text.index("## 7. Reason codes")]
         self.assertNotRegex(steps, r"owner's yes|one yes|own yes|its yes|Get a yes")
+
+    def test_registering_an_agent_is_explained_before_the_line(self):
+        text = skill("credit")
+        self.assertLess(text.index("## 1b. Register an agent"), text.index("## 2. Apply"))
+        flat = " ".join(text.split())
+        for said in ("The wallet that sends the registration owns the agent", "They are public and stay on chain for good",
+                     "**Registering always needs the owner's yes**, rules or not", "Registering an agent, setting or changing",
+                     f"at most {agent_register.MAX_NAME_CHARS} characters", f"at most {agent_register.MAX_DESCRIPTION_CHARS}",
+                     "A newly registered agent can apply right away", "a second one registers a second agent",
+                     "never run `credit-register` again because the agent is not listed yet",
+                     "Registering an agent (§1b) always needs its own yes"):
+            self.assertIn(said, flat)
 
     def test_values_pasted_into_wallet_commands_are_quoted(self):
         for command in re.findall(r"`(baw [^`]*)`", skill("credit")):
